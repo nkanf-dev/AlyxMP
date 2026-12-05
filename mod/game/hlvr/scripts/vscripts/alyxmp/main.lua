@@ -16,17 +16,62 @@
 AMP = AMP or {}
 local A = AMP
 A.VERSION = "0.6.2"
-A.PROTO = 4
+A.PROTO = 5
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
 local RIG_MODEL = "models/alyxmp/avatar.vmdl"
+-- VR hand/headset sync and rendering helpers live in one table to stay under Lua's 200-local limit.
+local VR = {
+    GLOVE_L = "models/hands/alyx_glove_left.vmdl",
+    GLOVE_R = "models/hands/alyx_glove_right.vmdl",
+    HEADSET = "models/props/choreo_office/headset_prop.vmdl",
+    HAND_INTERVAL = 0.05,       -- 20 Hz VR hand updates
+    HAND_HEARTBEAT = 0.5,       -- resend VR hands at least this often while still
+    HAND_TIMEOUT = 5.0,         -- fall back to full avatar if hand packets stop arriving
+    ZERO_VEC = Vector(0, 0, 0),
+    ZERO_ANG = { x = 0, y = 0, z = 0 },
+    UPGRADES = {
+        [1] = {
+            { bit = 1, models = { "models/weapons/vr_alyxgun/vr_alyxgun_attach_base.vmdl" } },
+            { bit = 2, models = { "models/weapons/vr_alyxgun/vr_alyxgun_hopper_addon.vmdl" } },
+            { bit = 4, models = { "models/weapons/vr_alyxgun/vr_alyxgun_attach_shroud.vmdl" } },
+            { bit = 8, models = { "models/weapons/vr_alyxgun/vr_alyxgun_upgrade_decor.vmdl" } },
+        },
+        [2] = {
+            { bit = 16, models = { "models/weapons/vr_shotgun/shotgun_hopper.vmdl" } },
+            { bit = 32, models = { "models/weapons/vr_shotgun/shotgun_grenade_attach_upgrade.vmdl" } },
+            { bit = 64, models = { "models/weapons/vr_shotgun/shotgun_laser_upgrade.vmdl" } },
+        },
+        [3] = {
+            { bit = 128, models = { "models/weapons/vr_ipistol/ipistol_rail.vmdl", "models/weapons/vr_ipistol/ipistol_holosight.vmdl" } },
+            { bit = 256, models = { "models/weapons/vr_ipistol/ipistol_laser_sight.vmdl" } },
+            { bit = 512, models = { "models/weapons/vr_ipistol/vr_ipistol_mag_casing.vmdl" } },
+        },
+    },
+    ggLocked = { [0] = false, [1] = false },
+    pinPrevX = false,
+    nextPinAt = 0,
+    PIN_TTL = 10.0,
+    PIN_COOLDOWN = 0.8,
+    PIN_RANGE = 3000,
+    PIN_BEAM_H = 44,
+    PIN_ANCHOR_H = 52,
+    PIN_COLORS = { "80 220 255", "255 190 60", "120 255 140", "255 110 180" },
+    PIN_LABELS = {
+        enemy = "[!] ENEMY",
+        item = "[+] ITEM",
+        door = "[*] OBJ",
+        pin = "[PIN]",
+    },
+}
 
--- weapon codes on the wire: 0 none, 1 pistol, 2 shotgun, 3 smg.
+-- weapon/item codes on the wire: 0 none, 1 pistol, 2 shotgun, 3 smg, 4 multitool,
+-- 5 frag grenade, 6 xen grenade, 7 health pen, 8 flashlight.
 -- The pistol and the shotgun are NoVR's own models in her right hand (the rig's gun_H attachment: the grip where
 -- the combine soldier's hand holds his gun, measured in the game), held in one hand with our own animations of her
 -- arms (tools/anim): drawn from her right hip, raised when she shoots, reloaded with a magazine from her left hip,
--- put back. The SMG is the Combine SMG's world model on the weapon bone (gun_W), in both hands the way the soldiers
--- hold theirs (their animations). Every gun is a prop_dynamic_override (as a plain prop the game removes it).
+-- put back. The SMG uses the Combine SMG's world model on the weapon bone (gun_W) for NoVR and vr_ipistol on VR hands.
+-- Every gun/item is a prop_dynamic_override (as a plain prop the game removes it).
 local WEAPONS = {
     [1] = { model = "models/weapons/vr_alyxgun/vr_alyxgun.vmdl", att = "gun_H", onehand = true,
             fx = "particles/weapon_fx/muzzleflash_pistol.vpcf", snd = "AlyxPistol.Fire" },
@@ -37,8 +82,13 @@ local WEAPONS = {
             -- (its own "muzzle" sits on a bone the body alone doesn't pose: the end of its barrel, in its frame)
             muzzle = Vector(8.6, 0, -0.3),
             fx = "particles/weapon_fx/muzzleflash_heavy_shotgun.vpcf", snd = "CombineShotgun.Fire" },
-    [3] = { model = "models/weapons/w_ipistol/ipistol_wm.vmdl", att = "gun_W",
+    [3] = { model = "models/weapons/w_ipistol/ipistol_wm.vmdl", vrModel = "models/weapons/vr_ipistol/vr_ipistol.vmdl", att = "gun_W",
             fx = "particles/weapon_fx/muzzleflash_player_rapidfire.vpcf", snd = "CombineSMG.Fire" },
+    [4] = { model = "models/weapons/vr_alyxtool/alyx_tool.vmdl", att = "gun_H", onehand = true },
+    [5] = { model = "models/weapons/vr_grenade/grenade_unarmed.vmdl", att = "gun_H", onehand = true },
+    [6] = { model = "models/weapons/vr_xen_grenade/vr_xen_grenade.vmdl", att = "gun_H", onehand = true },
+    [7] = { model = "models/weapons/vr_alyxhealth/vr_health_pen.vmdl", att = "gun_H", onehand = true },
+    [8] = { model = "models/weapons/vr_flashlight/vr_flashlight.vmdl", att = "gun_H", onehand = true },
 }
 -- what her arm does with a one-handed gun (the graph's p_gun), and how long each of those clips takes
 local G = { OFF = 0, DRAW = 1, LOW = 2, RAISE = 3, AIM = 4, LOWER = 5, RELOAD = 6, HOLSTER = 7,
@@ -114,6 +164,19 @@ local function killEnt(e) if e and IsValidEntity(e) then e:Kill() end end
 
 local function vecStr(v) return fmt(v.x) .. " " .. fmt(v.y) .. " " .. fmt(v.z) end
 
+local function weaponFromName(s)
+    s = string.lower(s or "")
+    if s:find("xen_grenade") or s:find("grenade_xen") or (s:find("xen") and s:find("grenade")) then return 6 end
+    if s:find("shotgun") then return 2 end
+    if s:find("rapidfire") or s:find("ipistol") or s:find("smg") then return 3 end
+    if s:find("energygun") or s:find("pistol") or s:find("alyxgun") then return 1 end
+    if s:find("multitool") or s:find("alyxtool") or s:find("alyx_tool") then return 4 end
+    if s:find("grenade") and not s:find("xen") then return 5 end
+    if s:find("health_pen") or s:find("healthvial") then return 7 end
+    if s:find("flashlight") then return 8 end
+    return 0
+end
+
 -- NoVR keeps its flashlight in the global flashlight_ent; in VR it's the flashlight item in the hand
 local function localFlashlightOn()
     if not IS_VR then
@@ -128,15 +191,274 @@ local function localFeetAndView(p)
     local feet = p:GetOrigin()
     if IS_VR then
         local hmd = p:GetHMDAvatar()
-        if hmd then
+        if hmd and IsValidEntity(hmd) then
             local h = hmd:GetOrigin()
             local ang = hmd:GetAngles()
-            return Vector(h.x, h.y, feet.z), ang.y, ang.x, h.z - feet.z
+            return Vector(h.x, h.y, feet.z), ang.y, ang.x, h.z - feet.z, ang.z
         end
     end
     local eye = p:EyePosition()
     local ang = p:EyeAngles()
-    return feet, ang.y, ang.x, eye.z - feet.z
+    return feet, ang.y, ang.x, eye.z - feet.z, ang.z
+end
+
+-- Locate a VR player's rendered glove entity (hlvr_prop_renderable_glove), falling back to the
+-- CPropVRHand entity itself. Accepts (hmd, handId), (player, handId), or (handId).
+function VR.getGloveEnt(hmd, handId)
+    if type(hmd) == "number" and handId == nil then
+        handId = hmd
+        local p = Entities:GetLocalPlayer()
+        hmd = p and p.GetHMDAvatar and p:GetHMDAvatar() or nil
+    elseif hmd and IsValidEntity(hmd) and not hmd.GetVRHand and hmd.GetHMDAvatar then
+        hmd = hmd:GetHMDAvatar()
+    end
+    if not (hmd and IsValidEntity(hmd) and hmd.GetVRHand) then return nil end
+    local hand = hmd:GetVRHand(handId)
+    if not (hand and IsValidEntity(hand)) then return nil end
+    local children = hand.GetChildren and hand:GetChildren()
+    if children then
+        for _, child in ipairs(children) do
+            if child and IsValidEntity(child) and child:GetClassname() == "hlvr_prop_renderable_glove" then
+                return child, hand
+            end
+        end
+    end
+    return hand, hand
+end
+A.GetVRHandEnt = VR.getGloveEnt
+
+function VR.angMoved(a, b, tol)
+    return math.abs(angleDiff(a.x, b.x)) > tol
+        or math.abs(angleDiff(a.y, b.y)) > tol
+        or math.abs(angleDiff(a.z, b.z)) > tol
+end
+
+function VR.clearOffEnt(pp)
+    if not pp then return end
+    killEnt(pp.offEnt)
+    pp.offEnt, pp.offCode, pp.offParent = nil, nil, nil
+end
+
+function VR.clearBeam(pp, key)
+    local b = pp and pp[key]
+    if not b then return end
+    if b.beam and IsValidEntity(b.beam) then
+        DoEntFireByInstanceHandle(b.beam, "TurnOff", "", 0, nil, nil)
+        killEnt(b.beam)
+    end
+    killEnt(b.a)
+    killEnt(b.b)
+    pp[key] = nil
+end
+
+function VR.setBeam(pp, key, on, p0, p1, tex, color, width, noise)
+    if not on or not p0 or not p1 then
+        VR.clearBeam(pp, key)
+        return nil
+    end
+    local b = pp[key]
+    if not (b and IsValidEntity(b.beam) and IsValidEntity(b.a) and IsValidEntity(b.b)
+        and b.tex == tex and b.color == color) then
+        VR.clearBeam(pp, key)
+        local aName = UniqueString(PROP_NAME .. "_b0")
+        local bName = UniqueString(PROP_NAME .. "_b1")
+        local a = SpawnEntityFromTableSynchronous("info_target", {
+            targetname = aName, origin = vecStr(p0),
+        })
+        local bEnd = SpawnEntityFromTableSynchronous("info_target", {
+            targetname = bName, origin = vecStr(p1),
+        })
+        local beam = SpawnEntityFromTableSynchronous("env_beam", {
+            targetname = PROP_NAME,
+            origin = vecStr(p0),
+            LightningStart = aName,
+            LightningEnd = bName,
+            texture = tex,
+            rendercolor = color,
+            renderamt = "255",
+            BoltWidth = tostring(width),
+            NoiseAmplitude = tostring(noise),
+            life = "0",
+            spawnflags = "1",
+        })
+        if not (a and bEnd and beam) then
+            killEnt(beam)
+            killEnt(a)
+            killEnt(bEnd)
+            return nil
+        end
+        a:SetAbsOrigin(p0)
+        bEnd:SetAbsOrigin(p1)
+        b = { a = a, b = bEnd, beam = beam, tex = tex, color = color }
+        pp[key] = b
+    else
+        b.a:SetAbsOrigin(p0)
+        b.b:SetAbsOrigin(p1)
+        b.beam:SetAbsOrigin(p0)
+    end
+    return b
+end
+
+function VR.destroyPin(pin)
+    if not pin then return end
+    killEnt(pin.panel)
+    killEnt(pin.anchor)
+    VR.clearBeam(pin, "beam")
+end
+
+function VR.clearPins()
+    if A.pins then
+        for k, pin in pairs(A.pins) do
+            VR.destroyPin(pin)
+            A.pins[k] = nil
+        end
+    end
+    A.pins = {}
+    VR.pinPrevX = false
+end
+
+function VR.setGGLock(info, locked)
+    local primary = A.vrLeftPrimary and 0 or 1
+    local hp = info and info.hand_is_primary
+    local handId = (hp == false or hp == 0 or hp == "0") and (1 - primary) or primary
+    VR.ggLocked[handId] = locked
+end
+
+function VR.addUpgradeBit(mask)
+    if not mask or mask <= 0 then return end
+    local cur = A.vrUpgrades or 0
+    local m = 1
+    while m <= 2048 do
+        if bit(mask, m) and not bit(cur, m) then cur = cur + m end
+        m = m * 2
+    end
+    A.vrUpgrades = cur
+end
+
+function VR.matchUpgradeStr(s, wCode)
+    s = string.lower(s or "")
+    if s == "" then return 0 end
+    local m = 0
+    local w = wCode or 0
+    if w == 0 then w = weaponFromName(s) end
+    if s:find("vr_alyxgun_attach_base") or (w == 1 and s:find("laser")) then m = m + 1 end
+    if s:find("vr_alyxgun_hopper") or (s:find("hlvr_upgrade_hopper") and w ~= 2) or (w == 1 and s:find("hopper")) then m = m + 2 end
+    if s:find("hlvr_weapon_upgrade_burst_fire") or s:find("vr_alyxgun_attach_shroud") or s:find("burstfire") or s:find("burst_fire") or (w == 1 and (s:find("burst") or s:find("shroud"))) then m = m + 4 end
+    if s:find("vr_alyxgun_upgrade_decor") or (w == 1 and (s:find("reflex") or s:find("holo"))) or (w ~= 3 and s:find("reflex_sights")) then m = m + 8 end
+    if s:find("shotgun_autoloader") or s:find("shotgun_hopper") or (w == 2 and (s:find("autoloader") or s:find("hopper"))) then m = m + 16 end
+    if s:find("shotgun_grenade_attach_upgrade") or (s:find("shotgun") and s:find("grenade")) or (w == 2 and s:find("grenade")) then m = m + 32 end
+    if s:find("shotgun_lasersight") or s:find("shotgun_laser") or (w == 2 and s:find("laser")) then m = m + 64 end
+    if s:find("ipistol_holosight") or s:find("ipistol_rail") or (w == 3 and (s:find("reflex") or s:find("holo"))) then m = m + 128 end
+    if s:find("rapidfire_laser") or s:find("ipistol_laser") or (w == 3 and s:find("laser")) then m = m + 256 end
+    if s:find("rapidfire_extended_mag") or s:find("ipistol_powerpack") or s:find("vr_ipistol_mag_casing") or (w == 3 and (s:find("extended") or s:find("powerpack") or s:find("mag_casing"))) then m = m + 512 end
+    return m
+end
+
+function VR.scanUpgrades(p)
+    local prev = A.vrUpgrades or 0
+    if not (p and IsValidEntity(p) and p.GetHMDAvatar) then return prev end
+    local hmd = p:GetHMDAvatar()
+    if not (hmd and IsValidEntity(hmd) and hmd.GetVRHand) then return prev end
+    local primId = A.vrLeftPrimary and 0 or 1
+    local hand = hmd:GetVRHand(primId)
+    local att = hand and IsValidEntity(hand) and hand.GetHandAttachment and hand:GetHandAttachment() or nil
+    if not (att and IsValidEntity(att)) then return prev end
+    local attCls = att.GetClassname and att:GetClassname() or ""
+    local attMdl = att.GetModelName and att:GetModelName() or ""
+    local wCode = weaponFromName(attCls)
+    if wCode == 0 then wCode = weaponFromName(attMdl) end
+    if wCode == 0 then wCode = A.vrWeapon or 0 end
+    if wCode < 1 or wCode > 3 then return prev end
+    local function inspectEnt(e, depth)
+        if not (e and IsValidEntity(e)) then return end
+        local cls = e.GetClassname and e:GetClassname() or ""
+        local mdl = e.GetModelName and e:GetModelName() or ""
+        local m1 = VR.matchUpgradeStr(cls, wCode)
+        if m1 > 0 then VR.addUpgradeBit(m1) end
+        local m2 = VR.matchUpgradeStr(mdl, wCode)
+        if m2 > 0 then VR.addUpgradeBit(m2) end
+        if depth < 2 and e.GetChildren then
+            for _, ch in ipairs(e:GetChildren() or {}) do
+                inspectEnt(ch, depth + 1)
+            end
+        end
+    end
+    inspectEnt(att, 0)
+    local cur = A.vrUpgrades or 0
+    if not bit(prev, 1) and bit(cur, 1) and not A.vrLaserOff then
+        A.vrLaser = true
+    end
+    return cur
+end
+
+function VR.handItemCode(p, handId)
+    if not (p and IsValidEntity(p)) then return 0 end
+    local hmd = p.GetHMDAvatar and p:GetHMDAvatar()
+    local glove, hand
+    if hmd and IsValidEntity(hmd) then
+        glove, hand = VR.getGloveEnt(hmd, handId)
+    end
+    if hand and IsValidEntity(hand) and hand.GetHandAttachment then
+        local att = hand:GetHandAttachment()
+        if att and IsValidEntity(att) then
+            local code = weaponFromName(att.GetClassname and att:GetClassname() or "")
+            if code == 0 and att.GetModelName then code = weaponFromName(att:GetModelName()) end
+            if code ~= 0 then return code end
+        end
+    end
+    if A.World and A.World.GetVRHandItemClass then
+        local cls = A.World.GetVRHandItemClass(handId)
+        if cls then
+            local code = weaponFromName(cls)
+            if code ~= 0 then return code end
+        end
+    end
+    if hand and IsValidEntity(hand) then
+        local f = Entities:FindByClassname(nil, "item_hlvr_prop_flashlight")
+        while f and IsValidEntity(f) do
+            local par = f:GetMoveParent()
+            if par and IsValidEntity(par) then
+                if par == hand or par == glove or (par.GetMoveParent and par:GetMoveParent() == hand) then
+                    return 8
+                end
+            end
+            f = Entities:FindByClassname(f, "item_hlvr_prop_flashlight")
+        end
+    end
+    return 0
+end
+
+function VR.readOffItem(p)
+    local offId = 1 - (A.vrLeftPrimary and 0 or 1)
+    return VR.handItemCode(p, offId)
+end
+
+function VR.readHands(p)
+    local hmd = p and p.GetHMDAvatar and p:GetHMDAvatar()
+    if not (hmd and IsValidEntity(hmd)) then return nil end
+    local lEnt = VR.getGloveEnt(hmd, 0)
+    local rEnt = VR.getGloveEnt(hmd, 1)
+    if not lEnt and not rEnt then return nil end
+    local lPos, lAng, rPos, rAng = VR.ZERO_VEC, VR.ZERO_ANG, VR.ZERO_VEC, VR.ZERO_ANG
+    local hflags = 0
+    if lEnt then
+        lPos, lAng = lEnt:GetAbsOrigin(), lEnt:GetAngles()
+        hflags = hflags + 1
+    end
+    if rEnt then
+        rPos, rAng = rEnt:GetAbsOrigin(), rEnt:GetAngles()
+        hflags = hflags + 2
+    end
+    if A.vrLeftPrimary then hflags = hflags + 4 end
+    local upFlags = VR.scanUpgrades(p)
+    local offItem = VR.readOffItem(p)
+    local w = A.vrWeapon or 0
+    if w == 0 then w = VR.handItemCode(p, A.vrLeftPrimary and 0 or 1) end
+    local laserOn = (w == 1 and A.vrLaser)
+        or (w == 2 and bit(upFlags, 64))
+        or (w == 3 and bit(upFlags, 256))
+    if laserOn then hflags = hflags + 8 end
+    return lPos, lAng, rPos, rAng, hflags, offItem, upFlags
 end
 
 -- In VR your head is as high as it really is. Everyone else sees VR players at NoVR's standing eye height
@@ -201,7 +523,18 @@ local function destroyPuppetEnts(pp)
     pp.target = nil
     killEnt(pp.weaponEnt)
     for _, part in ipairs(pp.weaponParts or {}) do killEnt(part) end
-    pp.weaponParts = nil
+    pp.weaponParts, pp.weaponParent, pp.weaponUpFlags, pp.weaponVrModel = nil, nil, nil, nil
+    VR.clearOffEnt(pp)
+    VR.clearBeam(pp, "laserBeam")
+    VR.clearBeam(pp, "tetherBeam0")
+    VR.clearBeam(pp, "tetherBeam1")
+    pp.tethers = nil
+    killEnt(pp.lhand)
+    killEnt(pp.rhand)
+    killEnt(pp.head)
+    pp.lhand, pp.rhand, pp.head = nil, nil, nil
+    pp.lRenderPos, pp.lRenderAng, pp.rRenderPos, pp.rRenderAng = nil, nil, nil, nil
+    pp.alyxAlpha, pp.hflags, pp.vrLaser, pp.offItem, pp.upFlags, pp.noLookTarget = nil, nil, nil, nil, nil, nil
     killEnt(pp.alyx)
     killEnt(pp.alyxB)
     if type(pp.rig) == "table" then killEnt(pp.rig) end
@@ -213,6 +546,7 @@ end
 if A.puppets then
     for _, pp in pairs(A.puppets) do destroyPuppetEnts(pp) end
 end
+VR.clearPins()
 for _, id in ipairs(A.listeners or {}) do StopListeningToGameEvent(id) end
 
 A.puppets = {}
@@ -238,8 +572,16 @@ A.levelChangeStarted = false
 A.handlers = {}
 A.lastSend = -100
 A.lastSent = nil
+A.lastHandSend = -100
+A.lastHandSent = nil
 A.lastShotEmit = -100
 A.vrWeapon = A.vrWeapon or 0
+A.vrLeftPrimary = A.vrLeftPrimary or false
+A.vrLaser = A.vrLaser or false
+A.vrLaserOff = A.vrLaserOff or false
+A.vrUpgrades = A.vrUpgrades or 0
+A.vrReloadUntil = 0
+A.vrTeleporting = false
 A.vm = nil
 A.vmSeq, A.vmCycle = nil, nil
 A.nextVmScan = 0
@@ -257,6 +599,14 @@ local function shown(key) return A.cfg[key] ~= "0" end
 -- different thing (the render system's debug views) and stays off
 function A.HideOverlays()
     A.unloading = true
+    for _, pp in pairs(A.puppets or {}) do
+        VR.clearBeam(pp, "laserBeam")
+        VR.clearBeam(pp, "tetherBeam0")
+        VR.clearBeam(pp, "tetherBeam1")
+        pp.tethers = nil
+    end
+    VR.clearPins()
+    VR.nextPinAt = 0
     SendToConsole("ent_clear_debug_overlays")
     SendToConsole("cl_ent_clear_debug_overlays")
 end
@@ -497,6 +847,7 @@ local function buildPuppet(pp, pos)
     pp.alyx:FollowEntity(pp.rig, true)
     pp.gp, pp.heldCode, pp.armed, pp.aim, pp.crouchW, pp.reloadW, pp.gait, pp.dir = {}, 0, 0, 0, 0, 0, 0, { 1, 0 }
     pp.gst, pp.gt0, pp.oneCode, pp.gunSent = G.OFF, Time(), 0, nil
+    pp.alyxAlpha, pp.weaponParent, pp.noLookTarget = 255, nil, nil
 end
 
 local function puppetValid(pp)
@@ -506,13 +857,17 @@ end
 local function getPuppet(id)
     local pp = A.puppets[id]
     if not pp then
-        pp = { id = id, name = "Player" .. id, snaps = {}, vel = Vector(0, 0, 0), speed = 0, weapon = 0, lastShot = -100 }
+        pp = { id = id, name = "Player" .. id, snaps = {}, handSnaps = {}, vel = Vector(0, 0, 0), speed = 0, weapon = 0, lastShot = -100 }
         A.puppets[id] = pp
     end
     return pp
 end
 
 local function removePuppet(id)
+    if A.pins and A.pins[id] then
+        VR.destroyPin(A.pins[id])
+        A.pins[id] = nil
+    end
     local pp = A.puppets[id]
     if not pp then return end
     destroyPuppetEnts(pp)
@@ -523,6 +878,8 @@ local function hidePuppet(pp)
     destroyPuppetEnts(pp)
     pp.snaps = {}
     pp.off = nil
+    pp.handSnaps = {}
+    pp.handOff, pp.handMap, pp.handJitter, pp.handInterp, pp.handRecvAt = nil, nil, nil, nil, nil
     pp.renderPos, pp.renderYaw = nil, nil
 end
 
@@ -550,41 +907,86 @@ function GUNS.smooth(u)
     return u * u * (3 - 2 * u)
 end
 
-function GUNS.spawn(pp, code)
+function GUNS.attach(pp, ent, code, vrHand)
     local w = WEAPONS[code]
+    if not (ent and IsValidEntity(ent) and w) then return end
+    local parent = (vrHand and IsValidEntity(vrHand)) and vrHand or pp.rig
+    local att = (parent == vrHand) and "" or w.att
+    if pp.weaponParent == parent then return end
+    ent:SetParent(parent, att)
+    ent:SetLocalOrigin(VR.ZERO_VEC)
+    ent:SetLocalAngles(0, 0, 0)
+    pp.weaponParent = parent
+end
+
+function GUNS.spawn(pp, code, vrHand, upFlags, useVrModel)
+    local w = WEAPONS[code]
+    local parent = (vrHand and IsValidEntity(vrHand)) and vrHand or pp.rig
+    local origin = vecStr(parent:GetAbsOrigin())
+    local model = (useVrModel and w.vrModel) or w.model
     local e = SpawnEntityFromTableSynchronous("prop_dynamic_override", {
-        targetname = PROP_NAME, model = w.model, origin = vecStr(pp.rig:GetOrigin()), solid = 0,
+        targetname = PROP_NAME, model = model, origin = origin, solid = 0,
     })
     if e then
-        e:SetParent(pp.rig, w.att)
-        e:SetLocalOrigin(Vector(0, 0, 0))
-        e:SetLocalAngles(0, 0, 0)
+        pp.weaponParent = nil
+        GUNS.attach(pp, e, code, vrHand)
         pp.weaponParts = {}
         for _, m in ipairs(w.parts or {}) do
             local part = SpawnEntityFromTableSynchronous("prop_dynamic_override", {
-                targetname = PROP_NAME, model = m, origin = vecStr(pp.rig:GetOrigin()), solid = 0,
+                targetname = PROP_NAME, model = m, origin = origin, solid = 0,
             })
             if part then
                 part:SetParent(e, "")
-                part:SetLocalOrigin(Vector(0, 0, 0))
+                part:SetLocalOrigin(VR.ZERO_VEC)
                 part:SetLocalAngles(0, 0, 0)
                 table.insert(pp.weaponParts, part)
+            end
+        end
+        local upgrades = upFlags and upFlags > 0 and VR.UPGRADES[code] or nil
+        if upgrades then
+            for _, u in ipairs(upgrades) do
+                if bit(upFlags, u.bit) then
+                    for _, m in ipairs(u.models) do
+                        local part = SpawnEntityFromTableSynchronous("prop_dynamic_override", {
+                            targetname = PROP_NAME, model = m, origin = origin, solid = 0,
+                        })
+                        if part then
+                            local ok = pcall(part.SetParent, part, e, "!bonemerge")
+                            if not ok or (part.GetMoveParent and part:GetMoveParent() ~= e) then
+                                part:SetParent(e, "")
+                            end
+                            part:SetLocalOrigin(VR.ZERO_VEC)
+                            part:SetLocalAngles(0, 0, 0)
+                            table.insert(pp.weaponParts, part)
+                        end
+                    end
+                end
             end
         end
     end
     return e
 end
 
--- the gun in her hand: `code`, or none (0)
-function GUNS.hold(pp, code)
+-- the gun/item in her hand: `code`, or none (0); when `vrHand` is active, parents directly to the VR glove
+function GUNS.hold(pp, code, vrHand, upFlags)
+    upFlags = upFlags or 0
+    local w = WEAPONS[code]
+    local useVrModel = (vrHand and IsValidEntity(vrHand) and w and w.vrModel ~= nil) and true or false
     local ent = pp.weaponEnt
-    if ent and (not IsValidEntity(ent) or pp.weaponCode ~= code) then
+    if ent and (not IsValidEntity(ent) or pp.weaponCode ~= code
+        or (pp.weaponUpFlags or 0) ~= upFlags or (pp.weaponVrModel == true) ~= useVrModel) then
         killEnt(ent)
         for _, part in ipairs(pp.weaponParts or {}) do killEnt(part) end
-        pp.weaponEnt, pp.weaponCode, pp.weaponParts = nil, nil, nil
+        pp.weaponEnt, pp.weaponCode, pp.weaponParts, pp.weaponParent = nil, nil, nil, nil
+        pp.weaponUpFlags, pp.weaponVrModel = nil, nil
     end
-    if code ~= 0 and not pp.weaponEnt then
-        pp.weaponEnt, pp.weaponCode = GUNS.spawn(pp, code), code
+    if code ~= 0 and w then
+        if not pp.weaponEnt then
+            pp.weaponEnt, pp.weaponCode = GUNS.spawn(pp, code, vrHand, upFlags, useVrModel), code
+            pp.weaponUpFlags, pp.weaponVrModel = upFlags, useVrModel
+        else
+            GUNS.attach(pp, pp.weaponEnt, code, vrHand)
+        end
     end
 end
 
@@ -670,12 +1072,13 @@ function GUNS.twoHand(pp, now, dt, want, reloading)
 end
 
 -- Switching guns puts the one in her hand away first (the SMG and the others never overlap).
-local function updateWeapon(pp, now, dt, want, reloading)
+local function updateWeapon(pp, now, dt, want, reloading, vrHand, upFlags)
     if not WEAPONS[want] then want = 0 end
     local two = GUNS.twoHand(pp, now, dt, want, reloading)
     local one = GUNS.oneHand(pp, now, want, reloading)
     pp.reloadPrev = reloading
-    GUNS.hold(pp, one ~= 0 and one or two)
+    local code = (vrHand and IsValidEntity(vrHand)) and want or (one ~= 0 and one or two)
+    GUNS.hold(pp, code, vrHand, upFlags)
 end
 
 -- Re-setting a bone-merge parent's transform every tick, even to the same values, stops the game
@@ -750,7 +1153,7 @@ end
 
 local function fireEffects(pp, code)
     local w = WEAPONS[code]
-    if not w or not puppetValid(pp) then return end
+    if not w or not w.fx or not w.snd or not puppetValid(pp) then return end
     local ent = pp.weaponEnt
     if not ent or not IsValidEntity(ent) then
         StartSoundEvent(w.snd, pp.rig)
@@ -899,6 +1302,183 @@ local function drawTag(pp, pos, eyeh, p)
     end
 end
 
+---------------------------------------------------------------------------------------------------
+-- world-space co-op pins (visible to all players in VR and NoVR)
+
+function VR.pinSender(from)
+    if from == 0 then
+        local me = A.cfg and A.cfg.me
+        return displayName((me and me ~= "") and me or "You")
+    end
+    local pp = A.puppets and A.puppets[from]
+    if pp and pp.name then return displayName(pp.name) end
+    return "Player " .. tostring(from)
+end
+
+function VR.pinText(tag, sender, dist)
+    local prefix = VR.PIN_LABELS[tag] or VR.PIN_LABELS.pin
+    local clean = (tostring(sender or "?"):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+    return string.format("%s %s<br><span class='Dist'>%d m</span>", prefix, clean, math.floor((dist or 0) + 0.5))
+end
+
+function VR.classifyPinHit(ent)
+    if not (ent and IsValidEntity(ent)) then return "pin" end
+    local cls = ent.GetClassname and ent:GetClassname() or ""
+    if (ent.IsNPC and ent:IsNPC()) or cls:sub(1, 4) == "npc_" then return "enemy" end
+    if cls:sub(1, 5) == "item_" then return "item" end
+    local low = string.lower(cls)
+    if low:find("door", 1, true) or low:find("button", 1, true) or low:find("console", 1, true) then
+        return "door"
+    end
+    return "pin"
+end
+
+function A.ShowPin(from, pos, tag)
+    if A.unloading or not pos then return end
+    from = tonumber(from) or 0
+    tag = VR.PIN_LABELS[tag] and tag or "pin"
+    A.pins = A.pins or {}
+    if A.pins[from] then
+        VR.destroyPin(A.pins[from])
+        A.pins[from] = nil
+    end
+    local p = Entities:GetLocalPlayer()
+    local anchorPos = Vector(pos.x, pos.y, pos.z + VR.PIN_ANCHOR_H)
+    local eye = (p and IsValidEntity(p)) and p:EyePosition() or (anchorPos + Vector(0, -100, 12))
+    local dist = (p and IsValidEntity(p)) and ((pos - p:GetOrigin()):Length() / 39.37) or 0
+    local msg = VR.pinText(tag, VR.pinSender(from), dist)
+    local d = anchorPos - eye
+    local yaw = math.deg(atan2(d.y, d.x))
+    local anchor = SpawnEntityFromTableSynchronous("info_target", {
+        targetname = PROP_NAME, origin = vecStr(anchorPos),
+    })
+    local panel = SpawnEntityFromTableSynchronous("point_clientui_world_text_panel", {
+        targetname = PROP_NAME, message = msg, dialog_layout_name = TAG_LAYOUT, width = "52", height = "12",
+        panel_dpi = "32", horizontal_align = "1", vertical_align = "1", ignore_depth = "1", lit = "0",
+        ignore_input = "1", exclude_from_save_games = "1", origin = vecStr(anchorPos),
+        angles = string.format("0 %.1f 90", yaw - 90),
+    })
+    if not (anchor and panel) then
+        killEnt(panel)
+        killEnt(anchor)
+        return
+    end
+    panel:SetParent(anchor, "")
+    local scale = math.max(TAG_MIN, (anchorPos - eye):Length() / TAG_NEAR)
+    anchor:SetAbsScale(scale)
+    local color = VR.PIN_COLORS[(math.abs(math.floor(from)) % #VR.PIN_COLORS) + 1]
+    local now = Time()
+    local pin = {
+        from = from,
+        pos = Vector(pos.x, pos.y, pos.z),
+        anchorPos = anchorPos,
+        tag = tag,
+        anchor = anchor,
+        panel = panel,
+        yaw = yaw,
+        msg = msg,
+        scale = scale,
+        hidden = false,
+        wallCheck = 0,
+        expiresAt = now + VR.PIN_TTL,
+    }
+    VR.setBeam(pin, "beam", true, pin.pos, pin.pos + Vector(0, 0, VR.PIN_BEAM_H),
+        "materials/sprites/laserbeam.vmat", color, "1.2", "0")
+    A.pins[from] = pin
+    pcall(StartSoundEventFromPosition, "PanoUI.SelectPositive", pin.pos)
+end
+
+function VR.updatePins(now, p)
+    if not A.pins then return end
+    local eye = (p and IsValidEntity(p)) and p:EyePosition() or nil
+    local pOrg = (p and IsValidEntity(p)) and p:GetOrigin() or nil
+    for from, pin in pairs(A.pins) do
+        if now >= pin.expiresAt
+            or not (pin.panel and IsValidEntity(pin.panel) and pin.anchor and IsValidEntity(pin.anchor)) then
+            VR.destroyPin(pin)
+            A.pins[from] = nil
+        elseif eye and pOrg then
+            local dist = (pin.pos - pOrg):Length() / 39.37
+            local msg = VR.pinText(pin.tag, VR.pinSender(from), dist)
+            if msg ~= pin.msg then
+                pin.msg = msg
+                DoEntFireByInstanceHandle(pin.panel, "SetMessage", msg, 0, nil, nil)
+            end
+            local head = pin.anchorPos
+            local scale = math.max(TAG_MIN, (head - eye):Length() / TAG_NEAR)
+            if math.abs(scale - pin.scale) > 0.02 * scale then
+                pin.scale = scale
+                pin.anchor:SetAbsScale(scale)
+            end
+            local d = head - eye
+            pin.anchor:SetAbsOrigin(head)
+            pin.anchor:SetAngles(0, math.deg(atan2(d.y, d.x)) - pin.yaw, 0)
+            if now >= (pin.wallCheck or 0) then
+                pin.wallCheck = now + TAG_WALL_CHECK
+                local tr = { startpos = eye, endpos = head, ignore = p }
+                TraceLine(tr)
+                local hidden = tr.hit == true and tr.fraction < 0.98
+                if hidden ~= pin.hidden then
+                    pin.hidden = hidden
+                    DoEntFireByInstanceHandle(pin.panel, hidden and "AddCSSClass" or "RemoveCSSClass", "Occluded", 0, nil, nil)
+                end
+            end
+        end
+    end
+end
+
+function VR.placePin(origin, dir, ignoreEnt, now)
+    now = now or Time()
+    if not origin or not dir then return false end
+    if VR.nextPinAt and now < VR.nextPinAt and (VR.nextPinAt - now) < 5 then return false end
+    VR.nextPinAt = now + VR.PIN_COOLDOWN
+    local tr = {
+        startpos = origin,
+        endpos = origin + dir * VR.PIN_RANGE,
+        ignore = ignoreEnt or Entities:GetLocalPlayer(),
+        mask = MASK_PLAYERSOLID,
+    }
+    TraceLine(tr)
+    local pos = tr.hit and tr.pos or tr.endpos
+    local tag = tr.hit and VR.classifyPinHit(tr.enthit) or "pin"
+    A.ShowPin(0, pos, tag)
+    if A.World and A.World.SendPin and mpActive() then A.World.SendPin(pos, tag) end
+    return true
+end
+
+function VR.checkPin(now, p)
+    if not IS_VR or not mpActive() or A.unloading or A.transitioning
+        or not (p and IsValidEntity(p)) or p:GetHealth() <= 0 then
+        VR.pinPrevX = false
+        return
+    end
+    local offId = A.vrLeftPrimary and 1 or 0
+    local hmd = p.GetHMDAvatar and p:GetHMDAvatar()
+    local offHand = hmd and IsValidEntity(hmd) and hmd.GetVRHand and hmd:GetVRHand(offId)
+    if not (offHand and IsValidEntity(offHand) and p.IsDigitalActionOnForHand) then
+        VR.pinPrevX = false
+        return
+    end
+    local lit = (offHand.GetLiteralHandType and offHand:GetLiteralHandType()) or (1 - offId)
+    local xVal = p:IsDigitalActionOnForHand(lit, 15)
+    local xDown = xVal == true or xVal == 1
+    local uVal = p:IsDigitalActionOnForHand(lit, 3)
+    local gVal = p:IsDigitalActionOnForHand(lit, 4)
+    local gripOrTrig = (uVal == true or uVal == 1) or (gVal == true or gVal == 1)
+    local empty = VR.readOffItem(p) == 0
+        and not (offHand.GetHandAttachment and IsValidEntity(offHand:GetHandAttachment()))
+        and not (A.World and A.World.IsHandHolding and A.World.IsHandHolding(offId))
+        and not (VR.ggLocked and VR.ggLocked[offId])
+    if xDown and not VR.pinPrevX and gripOrTrig and empty then
+        local glove = VR.getGloveEnt(hmd, offId) or offHand
+        if VR.placePin(glove:GetAbsOrigin(), glove:GetForwardVector(), glove, now)
+            and offHand.FireHapticPulse then
+            pcall(offHand.FireHapticPulse, offHand, 1)
+        end
+    end
+    VR.pinPrevX = xDown
+end
+
 local function updateFlashlight(pp, pos, yaw, pitch, eyeh, on)
     if on and not (pp.light and IsValidEntity(pp.light)) then
         local kv = {}
@@ -925,14 +1505,275 @@ end
 
 -- Cubic Hermite between two snapshots using their velocities, so paths curve smoothly through
 -- corners instead of zig-zagging between 20 Hz samples.
-local function hermite(a, b, f)
-    local dt = b.st - a.st
+function VR.hermite(p0, v0, p1, v1, dt, f)
     local f2, f3 = f * f, f * f * f
     local h00 = 2 * f3 - 3 * f2 + 1
     local h10 = f3 - 2 * f2 + f
     local h01 = -2 * f3 + 3 * f2
     local h11 = f3 - f2
-    return a.pos * h00 + a.vel * (h10 * dt) + b.pos * h01 + b.vel * (h11 * dt)
+    return p0 * h00 + v0 * (h10 * dt) + p1 * h01 + v1 * (h11 * dt)
+end
+
+local function hermite(a, b, f)
+    return VR.hermite(a.pos, a.vel, b.pos, b.vel, b.st - a.st, f)
+end
+
+function VR.lerpAngles(a, b, f)
+    return { x = lerpAngle(a.x, b.x, f), y = lerpAngle(a.y, b.y, f), z = lerpAngle(a.z, b.z, f) }
+end
+
+function VR.sampleHands(pp, rt)
+    local snaps = pp.handSnaps
+    local n = #snaps
+    if rt <= snaps[1].st then
+        local s = snaps[1]
+        return s.lPos, s.lAng, s.rPos, s.rAng, s.hflags, false, false, s.offItem or 0, s.upFlags or 0
+    end
+    if rt >= snaps[n].st then
+        local s = snaps[n]
+        local ex = math.min(rt - s.st, EXTRAP)
+        return s.lPos + s.lVel * ex, s.lAng, s.rPos + s.rVel * ex, s.rAng, s.hflags, false, false, s.offItem or 0, s.upFlags or 0
+    end
+    for i = n - 1, 1, -1 do
+        local a, b = snaps[i], snaps[i + 1]
+        if a.st <= rt then
+            local dt = math.max(b.st - a.st, 0.001)
+            local f = (rt - a.st) / dt
+            local lPos, lAng, lJump
+            if b.lTeleport then
+                lPos, lAng, lJump = b.lPos, b.lAng, true
+            else
+                lPos = VR.hermite(a.lPos, a.lVel, b.lPos, b.lVel, dt, f)
+                lAng = VR.lerpAngles(a.lAng, b.lAng, f)
+                lJump = false
+            end
+            local rPos, rAng, rJump
+            if b.rTeleport then
+                rPos, rAng, rJump = b.rPos, b.rAng, true
+            else
+                rPos = VR.hermite(a.rPos, a.rVel, b.rPos, b.rVel, dt, f)
+                rAng = VR.lerpAngles(a.rAng, b.rAng, f)
+                rJump = false
+            end
+            return lPos, lAng, rPos, rAng, b.hflags, lJump, rJump, b.offItem or 0, b.upFlags or 0
+        end
+    end
+    local s = snaps[n]
+    return s.lPos, s.lAng, s.rPos, s.rAng, s.hflags, false, false, s.offItem or 0, s.upFlags or 0
+end
+
+function VR.setAlyxAlpha(pp, alpha)
+    if pp.alyxAlpha == alpha then return end
+    if pp.alyx and IsValidEntity(pp.alyx) then
+        pp.alyx:SetRenderAlpha(alpha)
+        pp.alyxAlpha = alpha
+    end
+end
+
+function VR.clearHandEnt(pp, field, posField, angField)
+    local ent = pp[field]
+    if ent then
+        if pp.weaponParent == ent and pp.weaponEnt and IsValidEntity(pp.weaponEnt) then
+            pp.weaponEnt:SetParent(nil, "")
+            pp.weaponParent = nil
+        end
+        if pp.offParent == ent and pp.offEnt and IsValidEntity(pp.offEnt) then
+            pp.offEnt:SetParent(nil, "")
+            pp.offParent = nil
+        end
+        killEnt(ent)
+        pp[field] = nil
+    end
+    pp[posField], pp[angField] = nil, nil
+end
+
+function VR.clearVisuals(pp)
+    VR.clearHandEnt(pp, "lhand", "lRenderPos", "lRenderAng")
+    VR.clearHandEnt(pp, "rhand", "rRenderPos", "rRenderAng")
+    VR.clearOffEnt(pp)
+    VR.clearBeam(pp, "laserBeam")
+    killEnt(pp.head)
+    pp.head = nil
+    pp.hflags, pp.vrLaser, pp.offItem, pp.upFlags = nil, nil, nil, nil
+    VR.setAlyxAlpha(pp, 255)
+end
+
+function VR.holdOffItem(pp, code, offHandEnt)
+    local w = code and code ~= 0 and WEAPONS[code] or nil
+    if not (w and offHandEnt and IsValidEntity(offHandEnt)) then
+        VR.clearOffEnt(pp)
+        return
+    end
+    local model = w.vrModel or w.model
+    local ent = pp.offEnt
+    if ent and (not IsValidEntity(ent) or pp.offCode ~= code) then
+        VR.clearOffEnt(pp)
+        ent = nil
+    end
+    if not ent then
+        ent = SpawnEntityFromTableSynchronous("prop_dynamic_override", {
+            targetname = PROP_NAME,
+            model = model,
+            origin = vecStr(offHandEnt:GetAbsOrigin()),
+            solid = 0,
+        })
+        pp.offEnt, pp.offCode, pp.offParent = ent, code, nil
+    end
+    if ent and IsValidEntity(ent) and pp.offParent ~= offHandEnt then
+        ent:SetParent(offHandEnt, "")
+        ent:SetLocalOrigin(VR.ZERO_VEC)
+        ent:SetLocalAngles(0, 0, 0)
+        pp.offParent = offHandEnt
+    end
+end
+
+function VR.moveHand(pp, field, posField, angField, model, pos, ang, jumped, dt)
+    local rPos, rAng = pp[posField], pp[angField]
+    if not rPos or not rAng or jumped or (pos - rPos):Length() > TELEPORT_DIST then
+        rPos, rAng = pos, ang
+    else
+        local kp = 1 - math.exp(-dt / SMOOTH_POS)
+        local ka = 1 - math.exp(-dt / SMOOTH_YAW)
+        rPos = rPos + (pos - rPos) * kp
+        rAng = VR.lerpAngles(rAng, ang, ka)
+    end
+    pp[posField], pp[angField] = rPos, rAng
+    local ent = pp[field]
+    if not (ent and IsValidEntity(ent)) then
+        ent = spawnProp(model, rPos, nil)
+        pp[field] = ent
+    end
+    if ent and IsValidEntity(ent) then
+        ent:SetAbsOrigin(rPos)
+        ent:SetAngles(rAng.x, rAng.y, rAng.z)
+        return ent
+    end
+    return nil
+end
+
+function VR.updateHands(pp, now, dt, pos, yaw, pitch, eyeh, isVR)
+    local hsnaps = pp.handSnaps
+    local vrActive = isVR and hsnaps and #hsnaps > 0 and pp.handOff ~= nil
+        and pp.handMap == A.map and (now - (pp.handRecvAt or -100)) < VR.HAND_TIMEOUT
+    if not vrActive then
+        VR.clearVisuals(pp)
+        return nil, 0, 0
+    end
+
+    local hrt = now - pp.handOff - (pp.handInterp or INTERP_MIN)
+    local lPos, lAng, rPos, rAng, hflags, lJump, rJump, offItem, upFlags = VR.sampleHands(pp, hrt)
+    while #hsnaps > 3 and hsnaps[2].st < hrt - 0.5 do table.remove(hsnaps, 1) end
+    pp.hflags = hflags
+    pp.vrLaser = bit(hflags, 8)
+    pp.offItem = offItem or 0
+    pp.upFlags = upFlags or 0
+
+    local lEnt, rEnt
+    if bit(hflags, 1) then
+        lEnt = VR.moveHand(pp, "lhand", "lRenderPos", "lRenderAng", VR.GLOVE_L, lPos, lAng, lJump, dt)
+    else
+        VR.clearHandEnt(pp, "lhand", "lRenderPos", "lRenderAng")
+    end
+    if bit(hflags, 2) then
+        rEnt = VR.moveHand(pp, "rhand", "rRenderPos", "rRenderAng", VR.GLOVE_R, rPos, rAng, rJump, dt)
+    else
+        VR.clearHandEnt(pp, "rhand", "rRenderPos", "rRenderAng")
+    end
+
+    if shown("vrbody") then
+        VR.setAlyxAlpha(pp, 95)
+        if pp.head then
+            killEnt(pp.head)
+            pp.head = nil
+        end
+    else
+        VR.setAlyxAlpha(pp, 0)
+        local headPos = pos + Vector(0, 0, eyeh)
+        if not (pp.head and IsValidEntity(pp.head)) then
+            pp.head = spawnProp(VR.HEADSET, headPos, nil)
+        end
+        if pp.head and IsValidEntity(pp.head) then
+            pp.head:SetAbsOrigin(headPos)
+            pp.head:SetAngles(pitch or 0, yaw, 0)
+        end
+    end
+
+    local primEnt = bit(hflags, 4) and lEnt or rEnt
+    local offHandEnt = bit(hflags, 4) and rEnt or lEnt
+    VR.holdOffItem(pp, offItem or 0, offHandEnt)
+    return primEnt, hflags, upFlags or 0
+end
+
+function VR.drawLaser(pp, hflags, dt)
+    local code = pp.weaponCode
+    local validWeapon = code == 1 or code == 2 or code == 3
+    if not (bit(hflags or 0, 8) and validWeapon and pp.weaponEnt and IsValidEntity(pp.weaponEnt)) then
+        VR.setBeam(pp, "laserBeam", false)
+        return
+    end
+    local ent = pp.weaponEnt
+    local w = WEAPONS[code]
+    local att = ent.ScriptLookupAttachment and ent:ScriptLookupAttachment("muzzle")
+    local start
+    if w and w.muzzle then
+        local f, r, u = ent:GetForwardVector(), ent:GetRightVector(), ent:GetUpVector()
+        start = ent:GetAbsOrigin() + f * w.muzzle.x - r * w.muzzle.y + u * w.muzzle.z
+    elseif att and att > 0 then
+        start = ent:GetAttachmentOrigin(att)
+    else
+        start = ent:GetAbsOrigin()
+    end
+    local fwd
+    if not (w and w.muzzle) and att and att > 0 and ent.GetAttachmentForward then
+        fwd = ent:GetAttachmentForward(att)
+    elseif not (w and w.muzzle) and att and att > 0 and ent.GetAttachmentAngles then
+        fwd = eyeForward(ent:GetAttachmentAngles(att))
+    else
+        fwd = ent:GetForwardVector()
+    end
+    local tr = { startpos = start, endpos = start + fwd * 1500, ignore = ent, mask = MASK_PLAYERSOLID }
+    TraceLine(tr)
+    local hitPos = tr.hit and tr.pos or tr.endpos
+    VR.setBeam(pp, "laserBeam", true, start, hitPos, "materials/sprites/laserbeam.vmat", "255 30 30", "0.35", "0")
+end
+
+function A.SetPuppetTether(from, handId, refOrNil)
+    local id = tonumber(from)
+    local pp = id and A.puppets and A.puppets[id] or nil
+    if not pp then return end
+    local h = tonumber(handId)
+    if h ~= 0 and h ~= 1 then return end
+    local key = h == 0 and "tetherBeam0" or "tetherBeam1"
+    if not refOrNil or refOrNil == "" or refOrNil == "-" then
+        if pp.tethers then pp.tethers[h] = nil end
+        VR.setBeam(pp, key, false)
+        return
+    end
+    pp.tethers = pp.tethers or {}
+    pp.tethers[h] = { ref = tostring(refOrNil), until_t = Time() + 1.5 }
+end
+
+function VR.updateTethers(pp, now)
+    local tethers = pp.tethers
+    for h = 0, 1 do
+        local key = h == 0 and "tetherBeam0" or "tetherBeam1"
+        local t = tethers and tethers[h]
+        if not t or now >= (t.until_t or 0) then
+            if tethers then tethers[h] = nil end
+            VR.setBeam(pp, key, false)
+        else
+            local srcEnt = (h == 0) and pp.lhand or pp.rhand
+            if not (srcEnt and IsValidEntity(srcEnt)) then srcEnt = pp.alyx end
+            local dstEnt = A.World and A.World.Resolve and A.World.Resolve(t.ref) or nil
+            if srcEnt and IsValidEntity(srcEnt) and dstEnt and IsValidEntity(dstEnt) then
+                local p0 = (srcEnt == pp.alyx and srcEnt.GetCenter) and srcEnt:GetCenter() or srcEnt:GetAbsOrigin()
+                local p1 = dstEnt.GetCenter and dstEnt:GetCenter() or dstEnt:GetAbsOrigin()
+                VR.setBeam(pp, key, true, p0, p1, "materials/sprites/bluelaser1.vmat", "90 200 255", "1.2", "2.0")
+            else
+                VR.setBeam(pp, key, false)
+            end
+        end
+    end
 end
 
 -- Where the remote player is on their own clock, a little in the past so there's always a snapshot
@@ -968,17 +1809,18 @@ local function updatePuppet(pp, now, dt)
     local snaps = pp.snaps
     if #snaps == 0 or not pp.off then return end
     if pp.map and pp.map ~= A.map then
-        if pp.alyx then hidePuppet(pp) end
+        if pp.alyx or pp.lhand or pp.rhand or pp.head or pp.offEnt or pp.laserBeam or pp.tetherBeam0 or pp.tetherBeam1 then hidePuppet(pp) end
         return
     end
 
+    dt = math.max(dt or 0, 0)
     local rt = now - pp.off - (pp.interp or INTERP_MIN)
     local pos, yaw, eyeh, flags, weapon, jumped, pitch = samplePuppet(pp, rt)
     eyeh = math.min(math.max(eyeh or STAND_EYE, 0), STAND_EYE + 36)
     while #snaps > 3 and snaps[2].st < rt - 0.5 do table.remove(snaps, 1) end
 
     if bit(flags, 4) then  -- dead: they're about to reload, don't leave a statue behind
-        if pp.alyx then hidePuppet(pp) end
+        if pp.alyx or pp.lhand or pp.rhand or pp.head or pp.offEnt or pp.laserBeam or pp.tetherBeam0 or pp.tetherBeam1 then hidePuppet(pp) end
         return
     end
 
@@ -1011,7 +1853,15 @@ local function updatePuppet(pp, now, dt)
     local lift = math.min(math.max(eyeh - JUMP_FROM, 0), JUMP_MAX)
     placeRig(pp, lift > 0 and pos + Vector(0, 0, lift) or pos, yaw)
     updateMovement(pp, dt, yaw, math.min(math.max((CROUCH_FROM - eyeh) / (CROUCH_FROM - CROUCH_FULL), 0), 1))
-    updateWeapon(pp, now, dt, weapon or 0, bit(flags, 16))
+    local vrHand, hflags, upFlags = VR.updateHands(pp, now, dt, pos, yaw, pitch, eyeh, bit(flags, 1))
+    updateWeapon(pp, now, dt, weapon or 0, bit(flags, 16), vrHand, upFlags)
+    if not pp.noLookTarget and pp.rig.SetGraphLookTarget and pp.alyxAlpha ~= 0 then
+        local dir = eyeForward({ x = pitch or 0, y = yaw, z = 0 })
+        local ok = pcall(pp.rig.SetGraphLookTarget, pp.rig, pos + Vector(0, 0, eyeh) + dir * 200)
+        if not ok then pp.noLookTarget = true end
+    end
+    VR.drawLaser(pp, hflags, dt)
+    VR.updateTethers(pp, now)
     updateFlashlight(pp, pos, yaw, pitch, eyeh, bit(flags, 8))
     updateTarget(pp, pos, eyeh, Entities:GetLocalPlayer())
     drawTag(pp, pos, eyeh, Entities:GetLocalPlayer())
@@ -1024,6 +1874,11 @@ local function addSnapshot(id, map, st, pos, yaw, pitch, eyeh, flags, weapon)
         pp.map = map
         pp.snaps = {}
         pp.off = nil
+        if pp.handMap ~= map then
+            pp.handSnaps = {}
+            pp.handOff = nil
+            pp.handRecvAt = nil
+        end
     end
     local snaps = pp.snaps
     local last = snaps[#snaps]
@@ -1065,6 +1920,81 @@ local function addSnapshot(id, map, st, pos, yaw, pitch, eyeh, flags, weapon)
         end
     end
     pp.weapon = weapon
+    table.insert(snaps, s)
+    if #snaps > 40 then table.remove(snaps, 1) end
+end
+
+function VR.addHandSnap(id, map, st, lPos, lAng, rPos, rAng, hflags, offItem, upFlags)
+    local pp = getPuppet(id)
+    local now = Time()
+    if map ~= pp.handMap then
+        pp.handMap = map
+        pp.handSnaps = {}
+        pp.handOff = nil
+        pp.handJitter = nil
+        pp.handInterp = nil
+        pp.lRenderPos, pp.lRenderAng, pp.rRenderPos, pp.rRenderAng = nil, nil, nil, nil
+    end
+    local snaps = pp.handSnaps
+    if not snaps then
+        snaps = {}
+        pp.handSnaps = snaps
+    end
+    local last = snaps[#snaps]
+    if last and (st < last.st - 1) then
+        snaps = {}
+        pp.handSnaps = snaps
+        pp.handOff = nil
+        last = nil
+    end
+    if last and st <= last.st then return end
+
+    local off = now - st
+    if not pp.handOff or math.abs(off - pp.handOff) > 1.0 then
+        pp.handOff = off
+        pp.handJitter = 0.01
+    elseif off < pp.handOff then
+        pp.handOff = off
+    else
+        pp.handOff = pp.handOff + (off - pp.handOff) * 0.02
+    end
+    pp.handJitter = (pp.handJitter or 0.01) * 0.95 + math.max(0, off - pp.handOff) * 0.05
+    pp.handInterp = math.max(INTERP_MIN, math.min(INTERP_MAX, 0.06 + pp.handJitter * 3))
+    pp.handRecvAt = now
+
+    local s = {
+        st = st,
+        lPos = lPos, lAng = lAng, lVel = VR.ZERO_VEC,
+        rPos = rPos, rAng = rAng, rVel = VR.ZERO_VEC,
+        hflags = hflags,
+        offItem = offItem or 0,
+        upFlags = upFlags or 0,
+    }
+    pp.offItem = s.offItem
+    pp.upFlags = s.upFlags
+    if last then
+        local dts = math.max(st - last.st, 0.001)
+        local lValid = bit(hflags, 1) and bit(last.hflags, 1)
+        local rValid = bit(hflags, 2) and bit(last.hflags, 2)
+        if not lValid or (lPos - last.lPos):Length() > TELEPORT_DIST then
+            s.lTeleport = true
+        else
+            s.lVel = (lPos - last.lPos) * (1 / dts)
+            local before = snaps[#snaps - 1]
+            if before and not last.lTeleport and bit(before.hflags, 1) then
+                last.lVel = (lPos - before.lPos) * (1 / math.max(st - before.st, 0.001))
+            end
+        end
+        if not rValid or (rPos - last.rPos):Length() > TELEPORT_DIST then
+            s.rTeleport = true
+        else
+            s.rVel = (rPos - last.rPos) * (1 / dts)
+            local before = snaps[#snaps - 1]
+            if before and not last.rTeleport and bit(before.hflags, 2) then
+                last.rVel = (rPos - before.rPos) * (1 / math.max(st - before.st, 0.001))
+            end
+        end
+    end
     table.insert(snaps, s)
     if #snaps > 40 then table.remove(snaps, 1) end
 end
@@ -1274,14 +2204,6 @@ end
 ---------------------------------------------------------------------------------------------------
 -- local player: weapon + shots
 
-local function weaponFromName(s)
-    s = string.lower(s or "")
-    if s:find("shotgun") then return 2 end
-    if s:find("rapidfire") or s:find("smg") then return 3 end
-    if s:find("energygun") or s:find("pistol") or s:find("alyxgun") then return 1 end
-    return 0
-end
-
 local function findViewModel(now)
     if now >= A.nextVmScan or (A.vm and not IsValidEntity(A.vm)) then
         A.vm = Entities:FindByClassname(nil, "viewmodel")
@@ -1291,12 +2213,63 @@ local function findViewModel(now)
 end
 
 local function currentWeapon(now)
-    if IS_VR then return A.vrWeapon end
+    if IS_VR then
+        if A.vrWeapon ~= 0 then return A.vrWeapon end
+        local p = Entities:GetLocalPlayer()
+        return VR.handItemCode(p, A.vrLeftPrimary and 0 or 1)
+    end
     -- NoVR shows Half-Life 2 style viewmodels (v_pistol, v_shotgun, v_smg1...)
     if Convars:GetInt("r_drawviewmodel") == 0 then return 0 end
     local vm = findViewModel(now)
     if not vm then return 0 end
     return weaponFromName(vm:GetModelName())
+end
+
+function VR.shotRay(p)
+    local hmd = p.GetHMDAvatar and p:GetHMDAvatar()
+    if hmd and IsValidEntity(hmd) then
+        local handId = A.vrLeftPrimary and 0 or 1
+        local glove, hand = VR.getGloveEnt(hmd, handId)
+        local attEnt = hand and IsValidEntity(hand) and hand.GetHandAttachment and hand:GetHandAttachment() or nil
+        local attCode = (attEnt and IsValidEntity(attEnt)) and weaponFromName(attEnt:GetClassname()) or 0
+        if attCode == 0 and attEnt and IsValidEntity(attEnt) and attEnt.GetModelName then
+            attCode = weaponFromName(attEnt:GetModelName())
+        end
+        if attCode < 1 or attCode > 3 then
+            local otherId = 1 - handId
+            local otherGlove, otherHand = VR.getGloveEnt(hmd, otherId)
+            local otherAtt = otherHand and IsValidEntity(otherHand) and otherHand.GetHandAttachment and otherHand:GetHandAttachment() or nil
+            local otherCode = (otherAtt and IsValidEntity(otherAtt)) and weaponFromName(otherAtt:GetClassname()) or 0
+            if otherCode == 0 and otherAtt and IsValidEntity(otherAtt) and otherAtt.GetModelName then
+                otherCode = weaponFromName(otherAtt:GetModelName())
+            end
+            if otherCode >= 1 and otherCode <= 3 then
+                A.vrLeftPrimary = (otherId == 0)
+                glove, hand, attEnt = otherGlove, otherHand, otherAtt
+            end
+        end
+        if attEnt and IsValidEntity(attEnt) then
+            local idx = attEnt.ScriptLookupAttachment and attEnt:ScriptLookupAttachment("muzzle")
+            if idx and idx > 0 then
+                local pos = attEnt:GetAttachmentOrigin(idx)
+                local dir
+                if attEnt.GetAttachmentForward then
+                    dir = attEnt:GetAttachmentForward(idx)
+                elseif attEnt.GetAttachmentAngles then
+                    dir = eyeForward(attEnt:GetAttachmentAngles(idx))
+                else
+                    dir = attEnt:GetForwardVector()
+                end
+                return pos, dir, attEnt
+            end
+            return attEnt:GetAbsOrigin(), attEnt:GetForwardVector(), attEnt
+        end
+        if glove and IsValidEntity(glove) then
+            return glove:GetAbsOrigin(), glove:GetForwardVector(), nil
+        end
+        return hmd:GetOrigin(), hmd:GetForwardVector(), nil
+    end
+    return p:EyePosition(), eyeForward(p:EyeAngles()), nil
 end
 
 local function localShot()
@@ -1305,18 +2278,35 @@ local function localShot()
     A.lastShotEmit = now
     A.hudFullMag = false
     if not mpActive() then return end
+    local p = Entities:GetLocalPlayer()
     local w = currentWeapon(now)
-    if w == 0 then w = A.vrWeapon end
+    if w == 0 or w > 3 then w = A.vrWeapon end
+    local origin, dir, attEnt
+    if p and IS_VR then
+        origin, dir, attEnt = VR.shotRay(p)
+        if (w == 0 or w > 3) and attEnt and IsValidEntity(attEnt) then
+            local aw = weaponFromName(attEnt:GetClassname())
+            if aw == 0 and attEnt.GetModelName then aw = weaponFromName(attEnt:GetModelName()) end
+            if aw >= 1 and aw <= 3 then
+                w = aw
+                A.vrWeapon = aw
+            end
+        end
+    end
+    if w > 3 then return end
     if w == 0 then w = 1 end
     A.Emit("f", w)
     -- where the bullet went, so the others can draw the tracer and the impact
-    local p = Entities:GetLocalPlayer()
-    if p and A.World and not IS_VR then
-        local eye = p:EyePosition()
-        local dir = eyeForward(p:EyeAngles())
-        local tr = { startpos = eye, endpos = eye + dir * 4000, ignore = p, mask = MASK_PLAYERSOLID }
-        TraceLine(tr)
-        A.World.LocalShot(w, tr.hit and tr.pos or tr.endpos, tr.hit, tr.normal or (dir * -1))
+    if p and A.World then
+        if not IS_VR then
+            origin = p:EyePosition()
+            dir = eyeForward(p:EyeAngles())
+        end
+        if origin and dir then
+            local tr = { startpos = origin, endpos = origin + dir * 4000, ignore = p, mask = MASK_PLAYERSOLID }
+            TraceLine(tr)
+            A.World.LocalShot(w, tr.hit and tr.pos or tr.endpos, tr.hit, tr.normal or (dir * -1))
+        end
     end
 end
 
@@ -1332,6 +2322,7 @@ local function hookNoVRFire(now, p)
     -- level load and binds them to "load autosave" when you die, so leave it alone while dead
     if p:GetHealth() > 0 then
         SendToConsole("bind " .. (rawget(_G, "SECONDARY_ATTACK") or "MOUSE2") .. " +amp_turn")
+        SendToConsole("bind MOUSE3 amp_pin")
     end
 end
 
@@ -1538,7 +2529,9 @@ local function sendLocalState(now, p)
     if eyeh < 48 then flags = flags + 2 end
     if p:GetHealth() <= 0 then flags = flags + 4 end
     if localFlashlightOn() then flags = flags + 8 end
-    if not IS_VR and (A.vmSeq or ""):find("reload") then flags = flags + 16 end
+    local reloading = (not IS_VR and (A.vmSeq or ""):find("reload") ~= nil)
+        or (IS_VR and now < (A.vrReloadUntil or 0))
+    if reloading then flags = flags + 16 end
     local weapon = currentWeapon(now)
 
     local last = A.lastSent
@@ -1555,6 +2548,33 @@ local function sendLocalState(now, p)
     A.lastSent = { pos = feet, yaw = yaw, pitch = pitch, eyeh = eyeh, flags = flags, weapon = weapon }
     A.Emit("s", A.map, string.format("%.3f", now), fmt(feet.x), fmt(feet.y), fmt(feet.z),
         fmt(yaw), fmt(pitch), fmt(eyeh), flags, weapon)
+end
+
+function VR.sendHands(now, p)
+    if not IS_VR or not mpActive() or p:GetHealth() <= 0 then return end
+    if now - A.lastHandSend < VR.HAND_INTERVAL then return end
+    local lPos, lAng, rPos, rAng, hflags, offItem, upFlags = VR.readHands(p)
+    if not lPos then return end
+    local last = A.lastHandSent
+    local changed = not last
+        or last.map ~= A.map
+        or last.hflags ~= hflags
+        or last.offItem ~= offItem
+        or last.upFlags ~= upFlags
+        or (lPos - last.lPos):Length() > 0.4
+        or (rPos - last.rPos):Length() > 0.4
+        or VR.angMoved(lAng, last.lAng, 1.5)
+        or VR.angMoved(rAng, last.rAng, 1.5)
+    if not changed and now - A.lastHandSend < VR.HAND_HEARTBEAT then return end
+    A.lastHandSend = now
+    A.lastHandSent = {
+        lPos = lPos, lAng = lAng, rPos = rPos, rAng = rAng,
+        hflags = hflags, offItem = offItem, upFlags = upFlags, map = A.map,
+    }
+    A.Emit("h", A.map, string.format("%.3f", now),
+        fmt(lPos.x), fmt(lPos.y), fmt(lPos.z), fmt(lAng.x), fmt(lAng.y), fmt(lAng.z),
+        fmt(rPos.x), fmt(rPos.y), fmt(rPos.z), fmt(rAng.x), fmt(rAng.y), fmt(rAng.z),
+        hflags, offItem, upFlags)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -1614,8 +2634,10 @@ end
 
 reg("amp_cfg", function(key, value)
     A.cfg[key] = value
+    if key == "mp" and value == "1" and A.World and A.World.SyncResin then A.World.SyncResin() end
     if key == "mp" and value ~= "1" then
         for id in pairs(A.puppets) do removePuppet(id) end
+        VR.clearPins()
         A.zoneStatus = nil
     end
 end)
@@ -1630,11 +2652,45 @@ end)
 
 reg("amp_clear", function()
     for id in pairs(A.puppets) do removePuppet(id) end
+    VR.clearPins()
 end)
 
 reg("amp_s", function(id, map, st, x, y, z, yaw, pitch, eyeh, flags, weapon)
     addSnapshot(tonumber(id), map, tonumber(st), Vector(tonumber(x), tonumber(y), tonumber(z)),
         tonumber(yaw), tonumber(pitch), tonumber(eyeh), tonumber(flags), tonumber(weapon) or 0)
+end)
+
+reg("amp_h", function(...)
+    local args = { ... }
+    local i = 1
+    while i <= #args do
+        if args[i] == "~" then
+            local j = i + 1
+            while j <= #args and args[j] ~= "~" do j = j + 1 end
+            if j - i >= 19 then
+                local id = tonumber(args[i + 1])
+                local map = args[i + 2]
+                local st = tonumber(args[i + 3])
+                local lx, ly, lz = tonumber(args[i + 4]), tonumber(args[i + 5]), tonumber(args[i + 6])
+                local lp, lyaw, lr = tonumber(args[i + 7]), tonumber(args[i + 8]), tonumber(args[i + 9])
+                local rx, ry, rz = tonumber(args[i + 10]), tonumber(args[i + 11]), tonumber(args[i + 12])
+                local rp, ryaw, rr = tonumber(args[i + 13]), tonumber(args[i + 14]), tonumber(args[i + 15])
+                local hflags = tonumber(args[i + 16])
+                local offItem = tonumber(args[i + 17])
+                local upFlags = tonumber(args[i + 18])
+                if id and map and st and lx and ly and lz and lp and lyaw and lr
+                    and rx and ry and rz and rp and ryaw and rr and hflags and offItem and upFlags then
+                    VR.addHandSnap(id, map, st,
+                        Vector(lx, ly, lz), { x = lp, y = lyaw, z = lr },
+                        Vector(rx, ry, rz), { x = rp, y = ryaw, z = rr },
+                        hflags, offItem, upFlags)
+                end
+            end
+            i = j
+        else
+            i = i + 1
+        end
+    end
 end)
 
 reg("amp_f", function(id, weapon)
@@ -1647,11 +2703,19 @@ end)
 reg("amp_trigger", function()
     local now = Time()
     local w = currentWeapon(now)
-    if w == 0 then return end
+    if w == 0 or w > 3 then return end
     localShot()
     if w == 3 and A.core then  -- the SMG keeps firing while held; show a short burst
         A.core:SetThink(function() A.lastShotEmit = -100 localShot() return nil end, "amp_burst1", 0.1)
         A.core:SetThink(function() A.lastShotEmit = -100 localShot() return nil end, "amp_burst2", 0.2)
+    end
+end)
+
+reg("amp_pin", function()
+    if not mpActive() or A.unloading or A.transitioning or (A.menu and A.menu.open) then return end
+    local p = Entities:GetLocalPlayer()
+    if p and IsValidEntity(p) and p:GetHealth() > 0 then
+        VR.placePin(p:EyePosition(), eyeForward(p:EyeAngles()), p, Time())
     end
 end)
 
@@ -1819,6 +2883,80 @@ listen("weapon_switch", function(info)
     A.vrWeapon = weaponFromName(info.item)
 end)
 
+listen("primary_hand_changed", function(info)
+    A.vrLeftPrimary = info.is_primary_left == 1 or info.is_primary_left == true
+end)
+
+listen("player_pistol_toggle_lasersight", function()
+    A.vrLaser = not A.vrLaser
+    A.vrLaserOff = not A.vrLaser
+end)
+listen("player_pistol_bought_lasersight", function()
+    A.vrLaser = true
+    A.vrLaserOff = false
+    VR.addUpgradeBit(1)
+end)
+listen("player_pistol_bought_burstfire", function() VR.addUpgradeBit(4) end)
+listen("player_shotgun_upgrade_grenade_launcher_state", function() VR.addUpgradeBit(32) end)
+listen("player_shotgun_autoloader_state", function() VR.addUpgradeBit(16) end)
+listen("player_rapidfire_upgrade_selector_used", function(info)
+    VR.addUpgradeBit(512)
+    if info then
+        local m = VR.matchUpgradeStr(tostring(info.upgrade or info.name or ""), 3)
+        if m > 0 then VR.addUpgradeBit(m) end
+    end
+end)
+listen("player_upgraded_weapon", function(info)
+    if info then
+        local wCode = tonumber(info.weapon) or weaponFromName(tostring(info.weapon or info.item or ""))
+        if wCode == 0 then wCode = A.vrWeapon or 0 end
+        local upStr = tostring(info.upgrade or info.upgrade_name or info.name or "")
+        local m = VR.matchUpgradeStr(upStr, wCode)
+        if m > 0 then
+            VR.addUpgradeBit(m)
+            if bit(m, 1) then
+                A.vrLaser = true
+                A.vrLaserOff = false
+            end
+        end
+    end
+    local p = Entities:GetLocalPlayer()
+    if p then VR.scanUpgrades(p) end
+    if A.core then
+        A.core:SetThink(function()
+            local pl = Entities:GetLocalPlayer()
+            if pl then VR.scanUpgrades(pl) end
+            return nil
+        end, "amp_upscan", 0.2)
+    end
+end)
+
+function VR.markReload() A.vrReloadUntil = Time() + 1.5 end
+for _, ev in ipairs({
+    "player_eject_clip", "player_pistol_clip_inserted", "player_pistol_chambered_round",
+    "player_shotgun_open", "player_shotgun_shell_loaded",
+    "player_rapidfire_opened_casing", "player_rapidfire_closed_casing",
+}) do
+    listen(ev, VR.markReload)
+end
+
+listen("item_pickup", function(info) if A.World and A.World.OnVRPickup and mpActive() then A.World.OnVRPickup(info) end end)
+listen("item_released", function(info) if A.World and A.World.OnVRRelease and mpActive() then A.World.OnVRRelease(info) end end)
+listen("grabbity_glove_pull", function(info) if A.World and A.World.OnVRPull and mpActive() then A.World.OnVRPull(info) end end)
+listen("grabbity_glove_catch", function(info) if A.World and A.World.OnVRPull and mpActive() then A.World.OnVRPull(info) end end)
+listen("grabbity_glove_locked_on_start", function(info) VR.setGGLock(info, true) end)
+listen("grabbity_glove_locked_on_stop", function(info) VR.setGGLock(info, false) end)
+listen("player_drop_resin_in_backpack", function(info) if A.World and A.World.OnVRResin and mpActive() then A.World.OnVRResin(info) end end)
+listen("player_covered_mouth", function() if A.World and A.World.OnMouthCover and mpActive() then A.World.OnMouthCover() end end)
+listen("npc_ragdoll_created", function(info) if A.World and A.World.OnRagdollCreated and mpActive() then A.World.OnRagdollCreated(info) end end)
+
+listen("player_teleport_start", function() A.vrTeleporting = true end)
+listen("player_teleport_finish", function()
+    A.vrTeleporting = false
+    A.lastSend = -100
+    A.lastHandSend = -100
+end)
+
 listen("player_shoot_weapon", function() localShot() end)
 listen("break_prop", function(info) if A.World and info.entindex then A.World.OnBreak(info.entindex) end end)
 listen("break_breakable", function(info) if A.World and info.entindex then A.World.OnBreak(info.entindex) end end)
@@ -1846,7 +2984,7 @@ local function updateGlowHud(now, p)
     if hp > 0 and not (bit(hide, 4) or bit(hide, 8) or bit(hide, 32)) and Convars:GetInt("r_drawvgui") ~= 0 then
         health = hp >= 100 and "3" or hp >= 10 and "2" or "1"
         -- the ammo count shows for the guns; hidehud 1 hides it along with the weapon selection
-        if gun ~= 0 and not bit(hide, 1) then
+        if gun >= 1 and gun <= 3 and not bit(hide, 1) then
             -- Lua can't read the count, so go by the magazines: the SMG's 30 rounds are mostly two
             -- digits, the shotgun's 6 always one, the pistol's 10 only from a reload to the next shot
             ammo = (gun == 3 or (gun == 1 and A.hudFullMag)) and "On2" or "On1"
@@ -2113,11 +3251,14 @@ local function tick()
             end
         end
         sendLocalState(now, p)
+        VR.sendHands(now, p)
+        if IS_VR and mpActive() then VR.checkPin(now, p) end
         updateZones(now, p)
     end
     if A.unloading then return 0 end
     if not A.transitioning then
         for _, pp in pairs(A.puppets) do updatePuppet(pp, now, dt) end
+        VR.updatePins(now, p)
     end
     if now >= A.nextHud then
         drawHud(now, p)
@@ -2142,6 +3283,10 @@ end
 -- against the loading spawn group, which is gone by the time it runs), so everything that creates
 -- entities waits until the map is live.
 local function startNow()
+    VR.clearPins()
+    VR.ggLocked[0], VR.ggLocked[1] = false, false
+    VR.pinPrevX = false
+    VR.nextPinAt = 0
     -- puppets that were in a save are just frozen props now; right after a restore their handles can't
     -- be called into yet, so remove them through the input queue
     for _, name in ipairs({ PROP_NAME, HUD_NAME }) do
@@ -2151,6 +3296,9 @@ local function startNow()
     end
     for _, e in ipairs(Entities:FindAllByClassname("npc_bullseye")) do
         if (e:GetName() or ""):sub(1, #TARGET_NAME) == TARGET_NAME then DoEntFireByInstanceHandle(e, "Kill", "", 0, nil, nil) end
+    end
+    for _, e in ipairs(Entities:FindAllByClassname("info_target")) do
+        if (e:GetName() or ""):sub(1, #PROP_NAME + 1) == PROP_NAME .. "_" then DoEntFireByInstanceHandle(e, "Kill", "", 0, nil, nil) end
     end
     local core = Entities:FindByName(nil, "alyxmp_core")
     if not core then core = SpawnEntityFromTableSynchronous("info_target", { targetname = "alyxmp_core" }) end

@@ -25,6 +25,10 @@
 --   ne  ref id                     host: which player an enemy is after (-1: nobody)
 --   nd  ref damage x y z           a player hurt an enemy in their world - the host applies it
 --   sh  weapon x y z hit nx ny nz  the sender's shot landed there - draw a tracer and impact
+--   rs  amount                     the sender picked up resin - add the same amount to our stash
+--   gg  hand ref|-                 the sender started or ended a gravity-glove pull tether on that hand
+--   pn  x y z tag                  the sender placed a ping marker there
+--   rg  ref x y z vx vy vz         host: post-death enemy ragdoll pose and velocity
 --   na  seq part parts ref|x,y,z ...  host: the enemies alive in its world, every few seconds (in parts);
 --                                  the others remove what the host no longer has and pair up the rest
 --   pa  ref x y z pitch yaw roll   host: where a moved object rests in its world (a few every few seconds);
@@ -42,10 +46,10 @@ local PROP_CLASSES = {
     prop_russell_headset = true,
 }
 local SKIP_NPCS = { npc_bullseye = true, npc_enemyfinder = true, npc_furniture = true, npc_maker = true, npc_template_maker = true }
-local STATIC_NPCS = { npc_barnacle = true, npc_turret_floor = true }
+local STATIC_NPCS = { npc_barnacle = true, npc_turret_floor = true, npc_strider = true }
 -- enemies that go after the other players' avatars too (each avatar carries an invisible target)
-local HOSTILE_NPCS = { "npc_combine_s", "npc_zombie", "npc_antlion", "npc_headcrab", "npc_headcrab_black",
-    "npc_headcrab_runner", "npc_headcrab_armored", "npc_headcrab_fast", "npc_manhack", "npc_turret_floor" }
+local HOSTILE_NPCS = { "npc_combine_s", "npc_zombie", "npc_zombie_blind", "npc_antlion", "npc_headcrab", "npc_headcrab_black",
+    "npc_headcrab_runner", "npc_headcrab_armored", "npc_headcrab_fast", "npc_manhack", "npc_turret_floor", "npc_strider" }
 local TARGET_PREFIX = "amp_target"   -- + "_<player id>", the avatars' bullseyes (main.lua)
 local HOSTILE_SET = {}
 for _, c in ipairs(HOSTILE_NPCS) do HOSTILE_SET[c] = true end
@@ -140,9 +144,25 @@ local function questItem(e)
     return QUEST_CLASSES[e:GetClassname()] or QUEST_MODELS[e:GetModelName() or ""] or false
 end
 
--- NoVR flags whatever the player is carrying
+local function isVRHeld(e)
+    if not e or not W.vrHands then return false end
+    local found = false
+    for i = 0, 1 do
+        local h = W.vrHands[i]
+        if h ~= nil then
+            if not IsValidEntity(h) then
+                W.vrHands[i] = nil
+            elseif h == e then
+                found = true
+            end
+        end
+    end
+    return found
+end
+
+-- NoVR flags whatever the player is carrying; VR tracks both hands from grab events
 local function held(e)
-    return e:Attribute_GetIntValue("picked_up", 0) == 1
+    return e:Attribute_GetIntValue("picked_up", 0) == 1 or isVRHeld(e)
 end
 
 -- reset on every load: handles from the previous level are dead
@@ -194,6 +214,15 @@ W.passes = 0                  -- background passes over every entity done since 
 W.fresh = setmetatable({}, { __mode = "k" })   -- enemies seen once, stamped the next time (see stampNewNpcs)
 W.lastResync = -1000
 W.journalWait = {}            -- catch-up entries waiting for their entity (see JOURNAL_WAIT)
+W.npcRagdoll = setmetatable({}, { __mode = "k" })
+W.ragdollByRef = {}
+W.lastKilledNpcRef = setmetatable({}, { __mode = "k" })
+W.vrHands = { [0] = nil, [1] = nil }
+W.vrPull = nil
+W.vrPullSent = { [0] = nil, [1] = nil }
+W.vrPullSentAt = { [0] = 0, [1] = 0 }
+W.lastResin = nil
+W.resinExpected = 0
 
 ---------------------------------------------------------------------------------------------------
 -- identity
@@ -390,7 +419,17 @@ end
 
 local function propClass(e)
     local class = e:GetClassname()
-    return (PROP_CLASSES[class] or class:sub(1, 5) == "item_") and not e:GetMoveParent() and not questItem(e)
+    return (PROP_CLASSES[class] or class:sub(1, 5) == "item_") and (not e:GetMoveParent() or isVRHeld(e)) and not questItem(e)
+end
+
+local function claimProp(e)
+    if not propClass(e) then return end
+    local st = propState(e)
+    if st.remote then releaseRemote(st) end
+    st.owner = myId()
+    st.lastMove = Time()
+    st.lastSend = -100
+    st.quietUntil = nil
 end
 
 -- motion is judged against where the object last settled, not frame to frame: constrained things
@@ -437,7 +476,9 @@ local function scanProps(now, p)
         local spots = { p:GetOrigin() }
         if isHost() then
             for _, pp in pairs(A.puppets or {}) do
-                if type(pp.rig) == "table" and IsValidEntity(pp.rig) then table.insert(spots, pp.rig:GetOrigin()) end
+                local spot = (type(pp.rig) == "table" and IsValidEntity(pp.rig) and pp.rig)
+                    or (type(pp.target) == "table" and IsValidEntity(pp.target) and pp.target)
+                if spot then table.insert(spots, spot:GetOrigin()) end
             end
         end
         local r2 = NEAR_RADIUS * NEAR_RADIUS
@@ -610,11 +651,51 @@ end
 ---------------------------------------------------------------------------------------------------
 -- pickups: an item near us that vanished was taken by us (inventory, backpack); tell the others
 
+local RESIN_PREFIX = "item_hlvr_crafting_currency"
+
+local function localResin(p)
+    if not p or not p.GatherCriteria then return nil end
+    local t = {}
+    local ok = pcall(function() p:GatherCriteria(t) end)
+    if not ok then return nil end
+    return tonumber(t.current_crafting_currency)
+end
+
+local function checkResinGain(p)
+    local cur = localResin(p)
+    if not cur then return end
+    if W.lastResin == nil then
+        W.lastResin = cur
+        W.resinExpected = 0
+        return
+    end
+    if cur < W.lastResin then
+        W.lastResin = cur
+        return
+    end
+    local delta = cur - W.lastResin
+    if delta <= 0 then return end
+    W.lastResin = cur
+    if W.resinExpected > 0 then
+        local used = math.min(delta, W.resinExpected)
+        W.resinExpected = W.resinExpected - used
+        delta = delta - used
+    end
+    local gain = math.floor(delta)
+    if gain >= 1 and gain <= 20 and active() and A.cfg.vrresin ~= "0" then
+        send("rs", gain)
+    end
+end
+
 local function scanItems(now, p)
     local here = p:GetOrigin()
+    local resinGone = false
     for e, it in pairs(W.items) do
         if not IsValidEntity(e) then
-            if not W.suppressItem[it.ref] and (it.pos - here):Length() < 160 then send("pg", it.ref) end
+            if not W.suppressItem[it.ref] and (it.pos - here):Length() < 160 then
+                send("pg", it.ref)
+                if it.resin then resinGone = true end
+            end
             W.items[e] = nil
             W.suppressItem[it.ref] = nil
         else
@@ -624,8 +705,14 @@ local function scanItems(now, p)
     for _, e in ipairs(Entities:FindAllInSphere(here, ITEM_RADIUS)) do
         local class = e:GetClassname()
         if class:sub(1, 5) == "item_" and not personalItem(class) and not questItem(e) and not W.items[e] then
-            W.items[e] = { ref = refOf(e), pos = e:GetOrigin() }
+            W.items[e] = { ref = refOf(e), pos = e:GetOrigin(), resin = class:sub(1, #RESIN_PREFIX) == RESIN_PREFIX }
         end
+    end
+    if resinGone or W.resinExpected > 0 then
+        checkResinGain(p)
+    else
+        local cur = localResin(p)
+        if cur then W.lastResin = cur end
     end
 end
 
@@ -1125,11 +1212,17 @@ local function muzzleOf(from)
     if not pp then return nil end
     local gun = pp.weaponEnt
     if gun and IsValidEntity(gun) then
-        local att = gun:ScriptLookupAttachment("muzzle")
+        local att = gun.ScriptLookupAttachment and gun:ScriptLookupAttachment("muzzle")
         if att and att > 0 then return gun:GetAttachmentOrigin(att) end
         return gun:GetCenter()
     end
+    local leftPrimary = pp.leftPrimary or (pp.hflags and math.floor(pp.hflags / 4) % 2 == 1)
+    local primaryHand = leftPrimary and pp.lhand or pp.rhand
+    local otherHand = leftPrimary and pp.rhand or pp.lhand
+    if primaryHand and IsValidEntity(primaryHand) then return primaryHand:GetCenter() end
+    if otherHand and IsValidEntity(otherHand) then return otherHand:GetCenter() end
     if pp.alyx and IsValidEntity(pp.alyx) then return pp.alyx:GetCenter() + Vector(0, 0, 20) end
+    if pp.rig and IsValidEntity(pp.rig) then return pp.rig:GetCenter() + Vector(0, 0, 20) end
     return nil
 end
 
@@ -1621,7 +1714,7 @@ local function onAudit(entries)
                 if best then
                     take(en, best)
                     unpaired[en.ref] = nil
-                    if bestD > NPC_TELEPORT then best:SetAbsOrigin(en.pos) end
+                    if bestD > NPC_TELEPORT and not STATIC_NPCS[best:GetClassname()] then best:SetAbsOrigin(en.pos) end
                 end
             end
         end
@@ -1712,6 +1805,30 @@ local function onPropAudit(ref, pos, ax, ay, az)
     W.seen[e] = pose(e)
 end
 
+local function clearVRPull(handId)
+    if W.vrPullSent[handId] then
+        W.vrPullSent[handId] = nil
+        W.vrPullSentAt[handId] = 0
+        if active() then send("gg", handId, "-") end
+    end
+end
+
+local function scheduleRagdollSync(ref, rag, ragIdx)
+    if not (isHost() and A.core and ref and rag and IsValidEntity(rag)) then return end
+    local id = ragIdx or (rag.GetEntityIndex and rag:GetEntityIndex()) or 0
+    local function emit()
+        if not active() or not IsValidEntity(rag) then return nil end
+        local p = rag:GetOrigin()
+        local v = (rag.GetAbsVelocity and rag:GetAbsVelocity())
+            or (rag.GetVelocity and rag:GetVelocity())
+            or Vector(0, 0, 0)
+        send("rg", ref, f1(p.x), f1(p.y), f1(p.z), f1(v.x), f1(v.y), f1(v.z))
+        return nil
+    end
+    A.core:SetThink(emit, "amp_rg1_" .. id, 0.15)
+    A.core:SetThink(emit, "amp_rg2_" .. id, 0.9)
+end
+
 local function onKilled(ref, near)
     local e = npcByRef(ref, near)
     if not e then return end
@@ -1722,6 +1839,13 @@ local function onKilled(ref, near)
         -- be setting itself up (no health yet, so SetHealth 0 does nothing): remove it outright
         e:Kill()
         return
+    end
+    local killRef = W.npcClaim[e] or refOf(e)
+    W.lastKilledNpcRef[e] = killRef
+    local rag = W.npcRagdoll[e]
+    if rag and IsValidEntity(rag) then
+        W.ragdollByRef[killRef] = { rag = rag, t = Time() }
+        if isHost() then scheduleRagdollSync(killRef, rag) end
     end
     if e:GetHealth() <= 0 then return end
     DoEntFireByInstanceHandle(e, "SetHealth", "0", 0, nil, nil)
@@ -1736,6 +1860,15 @@ end
 -- entry points used by main.lua
 
 function W.Start()
+    W.vrHands = { [0] = nil, [1] = nil }
+    W.vrPull = nil
+    W.vrPullSent = { [0] = nil, [1] = nil }
+    W.vrPullSentAt = { [0] = 0, [1] = 0 }
+    W.npcRagdoll = setmetatable({}, { __mode = "k" })
+    W.ragdollByRef = {}
+    W.lastKilledNpcRef = setmetatable({}, { __mode = "k" })
+    W.lastResin = nil
+    W.resinExpected = 0
     stampAll()
     hookAll()
     refreshNpcList()
@@ -1747,6 +1880,7 @@ function W.Start()
     W.passes = 0
     W.nextStamp = Time() + STAMP_SCAN
     W.nextHook = Time() + 5
+    W.lastResin = localResin(Entities:GetLocalPlayer())
 end
 
 -- the waiting catch-up entries, in order: each once its entity is there (or it waited long enough - then it
@@ -1809,6 +1943,11 @@ function W.Tick(now, p)
         W.nextNpcCheck = now + 0.1
         clientCheckDamage(p)
     end
+    for i = 0, 1 do
+        if W.vrPullSent[i] and now - (W.vrPullSentAt[i] or 0) >= 1.5 then
+            clearVRPull(i)
+        end
+    end
 end
 
 function W.Receive(from, kind, a)
@@ -1833,11 +1972,37 @@ function W.Receive(from, kind, a)
         if nz then onShot(from, weapon, Vector(x, y, z), hit == 1, Vector(nx, ny, nz)) end
         return
     end
+    if kind == "rs" then
+        local amt = n(1)
+        if not W.journal and amt and amt >= 1 and amt <= 20 and amt == math.floor(amt) and A.cfg.vrresin ~= "0" then
+            local p = Entities:GetLocalPlayer()
+            if p then scanItems(Time(), p) end
+            local cur = p and localResin(p)
+            if cur and (W.lastResin == nil or W.resinExpected == 0) then W.lastResin = cur end
+            W.resinExpected = W.resinExpected + amt
+            local cmd = string.format("hlvr_addresources 0 0 0 %d", amt)
+            if SendToServerConsole then SendToServerConsole(cmd) else SendToConsole(cmd) end
+        end
+        return
+    end
+    if kind == "gg" then
+        local handId, ref = n(1), a[2]
+        if (handId == 0 or handId == 1) and ref and A.SetPuppetTether then
+            if ref == "-" then ref = nil end
+            A.SetPuppetTether(from, handId, ref)
+        end
+        return
+    end
+    if kind == "pn" then
+        local x, y, z, tag = n(1), n(2), n(3), a[4] or "pin"
+        if x and y and z and A.ShowPin then A.ShowPin(from, Vector(x, y, z), tag) end
+        return
+    end
     local ref = a[1]
     if not ref then return end
-    -- enemy health / position / target are the host's to say (the host is player 1; the launcher checks
+    -- enemy health / position / target / ragdoll are the host's to say (the host is player 1; the launcher checks
     -- this too)
-    if (kind == "nh" or kind == "np" or kind == "ne" or kind == "na" or kind == "pa") and (isHost() or from ~= 1) then return end
+    if (kind == "nh" or kind == "np" or kind == "ne" or kind == "na" or kind == "pa" or kind == "rg") and (isHost() or from ~= 1) then return end
     if kind == "na" then
         local seq, part, parts = n(1), n(2), n(3)
         if seq and part and parts and part >= 1 and part <= parts and parts <= 20 then onAuditPart(seq, part, parts, a) end
@@ -1885,6 +2050,27 @@ function W.Receive(from, kind, a)
         if n(2) and not isHost() then onNpcEnemy(ref, n(2)) end
     elseif kind == "pa" then
         if n(7) then onPropAudit(ref, Vector(n(2), n(3), n(4)), n(5), n(6), n(7)) end
+    elseif kind == "rg" then
+        if not isHost() and from == 1 then
+            local x, y, z, vx, vy, vz = n(2), n(3), n(4), n(5), n(6), n(7)
+            if x and y and z and vx and vy and vz then
+                local rec = W.ragdollByRef[ref]
+                if rec and IsValidEntity(rec.rag) then
+                    local pos = Vector(x, y, z)
+                    local vel = Vector(vx, vy, vz)
+                    if (rec.rag:GetOrigin() - pos):Length() > 16 then
+                        rec.rag:SetAbsOrigin(pos)
+                        if vel:Length() > 1 then
+                            if rec.rag.SetAbsVelocity then
+                                rec.rag:SetAbsVelocity(vel)
+                            elseif rec.rag.ApplyAbsVelocityImpulse then
+                                rec.rag:ApplyAbsVelocityImpulse(vel)
+                            end
+                        end
+                    end
+                end
+            end
+        end
     end
 end
 
@@ -1908,8 +2094,38 @@ function W.OnKilled(idx)
         W.suppressKill[e] = nil
         return
     end
+    local ref = W.npcClaim[e] or refOf(e)
+    W.lastKilledNpcRef[e] = ref
     local o = e:GetOrigin()
-    send("kd", W.npcClaim[e] or refOf(e), f1(o.x), f1(o.y), f1(o.z))
+    send("kd", ref, f1(o.x), f1(o.y), f1(o.z))
+    local rag = W.npcRagdoll[e]
+    if rag and IsValidEntity(rag) then
+        W.ragdollByRef[ref] = { rag = rag, t = Time() }
+        if isHost() then scheduleRagdollSync(ref, rag) end
+    end
+end
+
+--- an enemy spawned a death ragdoll: track by ref and (on host) sync pose/velocity to clients
+function W.OnRagdollCreated(info)
+    if not active() then return end
+    local now = Time()
+    for k, rec in pairs(W.ragdollByRef) do
+        if not rec or not IsValidEntity(rec.rag) or (now - (rec.t or 0)) > 15 then
+            W.ragdollByRef[k] = nil
+        end
+    end
+    if not info then return end
+    local npcIdx = tonumber(info.npc_entindex or info.npc_entidex)
+    local ragIdx = tonumber(info.ragdoll_entindex)
+    if not npcIdx or not ragIdx then return end
+    local npc = EntIndexToHScript(npcIdx)
+    local rag = EntIndexToHScript(ragIdx)
+    if not (rag and IsValidEntity(rag) and npc) then return end
+    W.npcRagdoll[npc] = rag
+    local ref = W.lastKilledNpcRef[npc] or W.npcClaim[npc] or (W.info[npc] and refOf(npc))
+    if not ref then return end
+    W.ragdollByRef[ref] = { rag = rag, t = now }
+    if isHost() then scheduleRagdollSync(ref, rag, ragIdx) end
 end
 
 --- the local player fired: tell the others where the bullet went
@@ -1919,16 +2135,188 @@ function W.LocalShot(weapon, pos, hit, normal)
         string.format("%.2f", normal.x), string.format("%.2f", normal.y), string.format("%.2f", normal.z))
 end
 
+--- the local player placed a ping marker: tell the others where and what kind
+function W.SendPin(pos, tag)
+    if not active() or not pos then return end
+    send("pn", f1(pos.x), f1(pos.y), f1(pos.z), (tag and tag ~= "") and tag or "pin")
+end
+
 -- for tools and debugging
-W.RefOf, W.Resolve = refOf, resolve
+W.RefOf, W.Resolve, W.IsHeld = refOf, resolve, held
+
+local function vrHandId(info)
+    local primary = A.vrLeftPrimary and 0 or 1
+    local tip = info and tonumber(info.vr_tip_attachment)
+    if tip == 2 then return 1 - primary end
+    return primary
+end
+
+local function vrHandPos(p, handId)
+    if not p then return nil end
+    local hmd = p.GetHMDAvatar and p:GetHMDAvatar()
+    local hand
+    if hmd then
+        if A.GetVRHandEnt then
+            hand = A.GetVRHandEnt(hmd, handId)
+        elseif hmd.GetVRHand then
+            local ok, h = pcall(function() return hmd:GetVRHand(handId) end)
+            if ok then hand = h end
+        end
+    end
+    if hand and IsValidEntity(hand) then return hand:GetOrigin() end
+    return p:GetOrigin()
+end
 
 --- a NoVR physics pickup: we're holding this object now, so we drive it
 function W.OnPickup(idx)
     local e = EntIndexToHScript(idx)
-    if not e or not IsValidEntity(e) or not propClass(e) then return end
-    local st = propState(e)
-    if st.remote then releaseRemote(st) end
-    st.owner = myId()
-    st.lastMove = Time()
-    st.lastSend = -100
+    if not e or not IsValidEntity(e) then return end
+    claimProp(e)
+end
+
+--- classname of the entity currently tracked in a VR hand slot, or nil
+function W.GetVRHandItemClass(handId)
+    local e = W.vrHands and W.vrHands[handId]
+    if not e then return nil end
+    if not IsValidEntity(e) then
+        W.vrHands[handId] = nil
+        return nil
+    end
+    return e:GetClassname()
+end
+
+--- true if a valid entity is currently tracked in the given VR hand slot
+function W.IsHandHolding(handId)
+    local e = W.vrHands and W.vrHands[handId]
+    if not e then return false end
+    if not IsValidEntity(e) then
+        W.vrHands[handId] = nil
+        return false
+    end
+    return true
+end
+
+--- VR gravity-glove pull: claim the flying object early, track pull tether, and remember it for the catch
+function W.OnVRPull(info, isCatch)
+    if not info then return end
+    local primary = A.vrLeftPrimary and 0 or 1
+    local handId
+    if info.hand_is_primary ~= nil then
+        handId = (info.hand_is_primary == false or info.hand_is_primary == 0 or info.hand_is_primary == "0") and (1 - primary) or primary
+    elseif info.hand_is_secondary ~= nil then
+        handId = (info.hand_is_secondary == true or info.hand_is_secondary == 1 or info.hand_is_secondary == "1") and (1 - primary) or primary
+    elseif tonumber(info.vr_tip_attachment) == 2 then
+        handId = 1 - primary
+    else
+        handId = primary
+    end
+    local caught = isCatch or info.game_event_name == "grabbity_glove_catch"
+    if caught then clearVRPull(handId) end
+    local idx = tonumber(info.entindex)
+    if not idx then return end
+    local e = EntIndexToHScript(idx)
+    if not e or not IsValidEntity(e) then return end
+    local class = e:GetClassname()
+    if not (propClass(e) or (class:sub(1, 5) == "item_" and not e:GetMoveParent())) then return end
+    claimProp(e)
+    W.vrPull = { ent = e, t = Time() }
+    if not caught and active() then
+        local ref = refOf(e)
+        W.vrPullSent[handId] = ref
+        W.vrPullSentAt[handId] = Time()
+        send("gg", handId, ref)
+    end
+end
+
+--- VR hand grab: resolve the grabbed entity, track it in the hand slot, and claim ownership
+function W.OnVRPickup(info)
+    if not info then return end
+    local handId = vrHandId(info)
+    clearVRPull(handId)
+    local item = info.item
+    local ent
+    if W.vrPull and (Time() - W.vrPull.t) < 0.8 and IsValidEntity(W.vrPull.ent)
+        and (not item or item == "" or W.vrPull.ent:GetClassname() == item) then
+        ent = W.vrPull.ent
+        W.vrPull = nil
+    end
+    local pos
+    if not ent and info.item_name and info.item_name ~= "" then
+        local best, bestD
+        for _, c in ipairs(Entities:FindAllByName(info.item_name) or {}) do
+            if IsValidEntity(c) and not ours(c) and (not item or item == "" or c:GetClassname() == item) then
+                if not best then
+                    best = c
+                else
+                    pos = pos or vrHandPos(Entities:GetLocalPlayer(), handId)
+                    if pos then
+                        bestD = bestD or (best:GetOrigin() - pos):Length()
+                        local d = (c:GetOrigin() - pos):Length()
+                        if d < bestD then best, bestD = c, d end
+                    end
+                end
+            end
+        end
+        ent = best
+    end
+    if not ent and item and item ~= "" then
+        pos = pos or vrHandPos(Entities:GetLocalPlayer(), handId)
+        if pos then
+            local list = Entities.FindAllByClassnameWithin
+                and Entities:FindAllByClassnameWithin(item, pos, 64)
+                or Entities:FindAllInSphere(pos, 64)
+            local best, bestD = nil, math.huge
+            for _, c in ipairs(list or {}) do
+                if IsValidEntity(c) and not ours(c) and c:GetClassname() == item then
+                    local d = (c:GetOrigin() - pos):Length()
+                    if d < bestD then best, bestD = c, d end
+                end
+            end
+            ent = best
+        end
+    end
+    W.vrHands[handId] = ent
+    if ent and IsValidEntity(ent) then
+        claimProp(ent)
+        local other = 1 - handId
+        if W.vrPullSent[other] and W.info[ent] and W.vrPullSent[other] == W.info[ent].ref then
+            clearVRPull(other)
+        end
+    end
+end
+
+--- VR hand release: clear the hand slot and let thrown/dropped physics settle before resting
+function W.OnVRRelease(info)
+    local handId = vrHandId(info)
+    clearVRPull(handId)
+    local e = W.vrHands[handId]
+    W.vrHands[handId] = nil
+    if e and IsValidEntity(e) then
+        local st = W.props[e]
+        if st and st.owner == myId() then st.lastMove = Time() end
+    end
+end
+
+--- VR player stored resin in backpack: check crafting currency delta immediately and after a short tick
+function W.SyncResin()
+    local p = Entities:GetLocalPlayer()
+    W.lastResin = p and localResin(p) or nil
+    W.resinExpected = 0
+end
+
+function W.OnVRResin()
+    local p = Entities:GetLocalPlayer()
+    if p then checkResinGain(p) end
+    if A.core then
+        A.core:SetThink(function()
+            local pl = Entities:GetLocalPlayer()
+            if pl then checkResinGain(pl) end
+            return nil
+        end, "amp_resin", 0.05)
+    end
+end
+
+--- VR player covered their mouth (spores / Jeff); lightweight hook
+function W.OnMouthCover()
+    W.mouthCoverAt = Time and Time() or 0
 end
