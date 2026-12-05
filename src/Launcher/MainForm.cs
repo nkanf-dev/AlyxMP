@@ -28,6 +28,12 @@ namespace AlyxMP
         readonly Button joinButton = Theme.Button("JOIN", true);
         readonly CheckBox novrCheck = Theme.Check("Play without a VR headset (NoVR: mouse && keyboard)");
         readonly CheckBox windowedCheck = Theme.Check("Windowed");
+        readonly CheckBox nameTagsCheck = Theme.Check("Show name tags");
+        readonly CheckBox playerListCheck = Theme.Check("Show player list");
+        readonly CheckBox chatFeedCheck = Theme.Check("Show chat feed");
+        readonly CheckBox zoneOutlinesCheck = Theme.Check("Show zone outlines");
+        readonly CheckBox vrBodyCheck = Theme.Check("VR: translucent body + gloves");
+        readonly CheckBox shareResinCheck = Theme.Check("Share resin pickups");
         readonly Button launchButton = Theme.Button("LAUNCH HALF-LIFE: ALYX", true);
         readonly Button resyncButton = Theme.Button("RESYNC MY WORLD");
         readonly Button leaveButton = Theme.Button("LEAVE SESSION");
@@ -52,6 +58,7 @@ namespace AlyxMP
         string shareAddress;
         string joinCode;
         bool suppressAutoLaunch;
+        bool loadingSettings;
 
         // updates (Updater)
         List<Release> releases = new List<Release>();
@@ -78,7 +85,7 @@ namespace AlyxMP
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
             BuildLayout();
-            Theme.ScaleLayout(this, new Size(900, 640));
+            Theme.ScaleLayout(this, new Size(900, 720));
             foreach (ColumnHeader col in playerList.Columns) col.Width = Theme.Px(col.Width);
             LoadSettings();
 
@@ -94,7 +101,11 @@ namespace AlyxMP
             game.Menu += open => Ui(() => menuKeys.SetOpen(open));
             game.Setting += (key, value) => Ui(() =>
             {
-                if (settings.SetFromGame(key, value) && key == "autoreload") OnSettingChanged(key);
+                if (settings.SetFromGame(key, value))
+                {
+                    SyncOptionChecks();
+                    if (key == "autoreload") OnSettingChanged(key);
+                }
             });
             // the in-game menu's buttons: the same as the ones here
             game.MenuAction += act => Ui(() =>
@@ -242,7 +253,7 @@ namespace AlyxMP
             Controls.Add(join);
 
             // game
-            var gameBox = Theme.Section("Game", new Rectangle(20, 428, 410, 192));
+            var gameBox = Theme.Section("Game", new Rectangle(20, 428, 410, 272));
             novrCheck.Location = new Point(14, 32);
             windowedCheck.Location = new Point(14, 56);
             launchButton.SetBounds(14, 80, 382, 38);
@@ -253,7 +264,19 @@ namespace AlyxMP
             leaveButton.Click += (s, e) => LeaveSession();
             var hint = Theme.Label("Resync loads the host's latest save if your world got out of step.", Theme.Ui, Theme.Muted);
             hint.Location = new Point(14, 166);
-            gameBox.Controls.AddRange(new Control[] { novrCheck, windowedCheck, launchButton, resyncButton, leaveButton, hint });
+            nameTagsCheck.Location = new Point(14, 192);
+            playerListCheck.Location = new Point(226, 192);
+            chatFeedCheck.Location = new Point(14, 216);
+            zoneOutlinesCheck.Location = new Point(226, 216);
+            vrBodyCheck.Location = new Point(14, 240);
+            shareResinCheck.Location = new Point(226, 240);
+            foreach (var cb in new[] { nameTagsCheck, playerListCheck, chatFeedCheck, zoneOutlinesCheck, vrBodyCheck, shareResinCheck })
+                cb.CheckedChanged += (s, e) => { if (!loadingSettings) { SaveSettings(); session.ApplyPrefs(); } };
+            gameBox.Controls.AddRange(new Control[]
+            {
+                novrCheck, windowedCheck, launchButton, resyncButton, leaveButton, hint,
+                nameTagsCheck, playerListCheck, chatFeedCheck, zoneOutlinesCheck, vrBodyCheck, shareResinCheck,
+            });
             Controls.Add(gameBox);
 
             // players
@@ -297,8 +320,8 @@ namespace AlyxMP
             Controls.Add(chat);
 
             // log
-            var log = Theme.Section("Log", new Rectangle(450, 450, 430, 170));
-            logBox.SetBounds(10, 26, 410, 134);
+            var log = Theme.Section("Log", new Rectangle(450, 450, 430, 250));
+            logBox.SetBounds(10, 26, 410, 214);
             log.Controls.Add(logBox);
             Controls.Add(log);
         }
@@ -312,12 +335,27 @@ namespace AlyxMP
 
         void LoadSettings()
         {
+            loadingSettings = true;
             nameBox.Text = settings.Name;
             portBox.Text = settings.Port.ToString();
             upnpCheck.Checked = settings.Upnp;
             joinBox.Text = settings.JoinAddress;
             novrCheck.Checked = settings.NoVR;
             windowedCheck.Checked = settings.Windowed;
+            loadingSettings = false;
+            SyncOptionChecks();
+        }
+
+        void SyncOptionChecks()
+        {
+            loadingSettings = true;
+            nameTagsCheck.Checked = settings.NameTags;
+            playerListCheck.Checked = settings.PlayerList;
+            chatFeedCheck.Checked = settings.ChatFeed;
+            zoneOutlinesCheck.Checked = settings.ZoneOutlines;
+            vrBodyCheck.Checked = settings.VrBody;
+            shareResinCheck.Checked = settings.ShareResin;
+            loadingSettings = false;
         }
 
         void SaveSettings()
@@ -328,6 +366,12 @@ namespace AlyxMP
             settings.JoinAddress = joinBox.Text.Trim();
             if (novrCheck.Enabled) settings.NoVR = novrCheck.Checked;
             settings.Windowed = windowedCheck.Checked;
+            settings.NameTags = nameTagsCheck.Checked;
+            settings.PlayerList = playerListCheck.Checked;
+            settings.ChatFeed = chatFeedCheck.Checked;
+            settings.ZoneOutlines = zoneOutlinesCheck.Checked;
+            settings.VrBody = vrBodyCheck.Checked;
+            settings.ShareResin = shareResinCheck.Checked;
             settings.Save();
         }
 

@@ -29,6 +29,8 @@ namespace AlyxMP
         public bool PlayerList = true;
         public bool ChatFeed = true;
         public bool ZoneOutlines = true;
+        public bool VrBody = true;
+        public bool ShareResin = true;
 
         public static Settings Load()
         {
@@ -60,6 +62,8 @@ namespace AlyxMP
                 if (d.TryGetValue("playerlist", out v)) s.PlayerList = v == "1";
                 if (d.TryGetValue("chatfeed", out v)) s.ChatFeed = v == "1";
                 if (d.TryGetValue("zoneoutlines", out v)) s.ZoneOutlines = v == "1";
+                if (d.TryGetValue("vrbody", out v)) s.VrBody = v == "1";
+                if (d.TryGetValue("vrresin", out v)) s.ShareResin = v == "1";
             }
             catch (Exception) { }
             return s;
@@ -75,6 +79,8 @@ namespace AlyxMP
             yield return new KeyValuePair<string, string>("feed", ChatFeed ? "1" : "0");
             yield return new KeyValuePair<string, string>("zones", ZoneOutlines ? "1" : "0");
             yield return new KeyValuePair<string, string>("autoreload", AutoReload ? "1" : "0");
+            yield return new KeyValuePair<string, string>("vrbody", VrBody ? "1" : "0");
+            yield return new KeyValuePair<string, string>("vrresin", ShareResin ? "1" : "0");
         }
 
         /// <summary>A switch flipped in the in-game settings menu (an amp_cfg key, as GameConfig sends them).</summary>
@@ -90,6 +96,8 @@ namespace AlyxMP
                 case "feed": ChatFeed = on; break;
                 case "zones": ZoneOutlines = on; break;
                 case "autoreload": AutoReload = on; break;
+                case "vrbody": VrBody = on; break;
+                case "vrresin": ShareResin = on; break;
                 default: return false;
             }
             Save();
@@ -120,6 +128,8 @@ namespace AlyxMP
                     "playerlist=" + (PlayerList ? "1" : "0"),
                     "chatfeed=" + (ChatFeed ? "1" : "0"),
                     "zoneoutlines=" + (ZoneOutlines ? "1" : "0"),
+                    "vrbody=" + (VrBody ? "1" : "0"),
+                    "vrresin=" + (ShareResin ? "1" : "0"),
                 });
             }
             catch (Exception) { }

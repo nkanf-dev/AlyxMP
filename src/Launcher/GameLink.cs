@@ -50,6 +50,7 @@ namespace AlyxMP
         public event Action<string> Hello;            // mod (re)loaded on a map
         public event Action<string> MapReady;         // mod finished precaching: puppets can spawn
         public event Action<PlayerState> State;       // local player, ~20 Hz while moving
+        public event Action<HandState> Hands;         // local player's VR hands, ~20 Hz while moving
         public event Action<string> Zone;             // loading zone the local player stands in, or "-"
         public event Action<int> Shot;                // local player fired (weapon code)
         public event Action<string> Kill;             // NPC killed locally: "idx class x y z"
@@ -147,6 +148,10 @@ namespace AlyxMP
                     if (st == null) return;
                     if (st.Map != Map) { Map = st.Map; StatusChanged?.Invoke(); }
                     State?.Invoke(st);
+                    break;
+                case "h":
+                    var hs = Clean.Hands(rest);
+                    if (hs != null) Hands?.Invoke(hs);
                     break;
                 case "hello":
                     // proto version map vr ready

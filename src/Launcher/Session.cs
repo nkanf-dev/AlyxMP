@@ -57,7 +57,7 @@ namespace AlyxMP
     /// </summary>
     sealed class Session : IDisposable
     {
-        public const int Proto = 4;
+        public const int Proto = 5;
         public const int DefaultPort = 27420;
         public const int MaxPlayers = 8;
         const string SyncSave = "amp_sync";
@@ -75,6 +75,7 @@ namespace AlyxMP
         readonly Timer ticker;
         readonly Timer worldFlush;
         readonly List<string> worldOut = new List<string>();
+        readonly Dictionary<int, string> handsOut = new Dictionary<int, string>();
         int ticks;
         string myName = "Player";
 
@@ -90,7 +91,7 @@ namespace AlyxMP
         // what a guest may send, per second (and in a burst); a guest that keeps going over is dropped
         static readonly Dictionary<Msg, double[]> Limits = new Dictionary<Msg, double[]>
         {
-            { Msg.State, new double[] { 40, 80 } }, { Msg.Shot, new double[] { 25, 40 } },
+            { Msg.State, new double[] { 40, 80 } }, { Msg.Hands, new double[] { 40, 80 } }, { Msg.Shot, new double[] { 25, 40 } },
             { Msg.World, new double[] { 120, 400 } }, { Msg.Chat, new double[] { 2, 6 } },
             { Msg.Kill, new double[] { 10, 20 } }, { Msg.Zone, new double[] { 5, 10 } },
             { Msg.SyncRequest, new double[] { 0.1, 2 } }, { Msg.Arrived, new double[] { 1, 4 } },
@@ -100,7 +101,7 @@ namespace AlyxMP
         static readonly Dictionary<string, double> WorldRange = new Dictionary<string, double>
         {
             { "p", 2500 }, { "pr", 2500 }, { "pg", 3000 }, { "bk", 3000 }, { "us", 3000 }, { "ai", 3000 },
-            { "io", 6000 }, { "kd", 6000 }, { "nd", 6000 }, { "sh", 8000 },
+            { "io", 6000 }, { "kd", 6000 }, { "nd", 6000 }, { "sh", 8000 }, { "pn", 6000 },
         };
         string zoneStatus = "-";
         string zoneGoSent;
@@ -134,7 +135,10 @@ namespace AlyxMP
         bool syncing;
         DateTime syncStartedAt;
         DateTime? mismatchSince;
+        bool mismatchGraceNotified;
+        const int CutsceneGraceSeconds = 90;
         bool placeAfterLoad;
+        bool usedClientSaveDir;
         DateTime quietUntil;             // level change / save load in progress
         DateTime welcomedAt;
         bool joinSynced;                 // loaded the host's world since joining
@@ -156,6 +160,7 @@ namespace AlyxMP
             game.Hello += map => Post(ApplyMpConfig);
             game.MapReady += map => Post(() => OnMapReady(map));
             game.State += st => Post(() => OnLocalState(st));
+            game.Hands += hs => Post(() => OnLocalHands(hs));
             game.Shot += w => Post(() => OnLocalShot(w));
             game.Zone += z => Post(() => OnLocalZone(z));
             game.Kill += k => Post(() => OnLocalKill(k));
@@ -302,8 +307,16 @@ namespace AlyxMP
                 Freeze(false);
                 game.Send("amp_hold 0");
             }
+            handsOut.Clear();
+            mismatchSince = null;
+            mismatchGraceNotified = false;
             zoneStatus = "-";
             zoneGoSent = null;
+            if (usedClientSaveDir)
+            {
+                usedClientSaveDir = false;
+                game.Send("save_clear_subdirectory");
+            }
             game.Send("amp_cfg mp 0");
             game.Send("amp_cfg role -");
             game.Send("amp_cfg id 0");
@@ -520,6 +533,12 @@ namespace AlyxMP
                     ForwardState(p, st, now);
                     Broadcast(Msg.State, $"{p.Id}\t{st.Wire()}", p);
                     break;
+                case Msg.Hands:
+                    var hs = Clean.Hands(Text(body));
+                    if (hs == null) return;
+                    if (hs.Map == game.Map) handsOut[p.Id] = $"{p.Id} {hs.Wire()}";
+                    Broadcast(Msg.Hands, $"{p.Id}\t{hs.Wire()}", p);
+                    break;
                 case Msg.Shot:
                     if (int.TryParse(Text(body), out var w) && w >= 0 && w <= 3)
                     {
@@ -547,6 +566,7 @@ namespace AlyxMP
                     var am = Clean.Map(Text(body));
                     if (am == null) return;
                     arrived[p.Id] = am;
+                    if (!holding && am == game.Map) conn.Send(Msg.Release, "-");
                     CheckRelease();
                     break;
                 case Msg.Chat:
@@ -857,6 +877,11 @@ namespace AlyxMP
                     sp.LastStateAt = now;
                     ForwardState(sp, st, now);
                     break;
+                case Msg.Hands:
+                    if (id == 0 || id == MyId || !players.ContainsKey(id)) return;
+                    var hs = Clean.Hands(f[1]);
+                    if (hs != null && hs.Map == game.Map) handsOut[id] = $"{id} {hs.Wire()}";
+                    break;
                 case Msg.Shot:
                     if (id != 0 && id != MyId && int.TryParse(f[1], out var w) && w >= 0 && w <= 3)
                         game.Send($"amp_f {id} {w}");
@@ -959,6 +984,7 @@ namespace AlyxMP
                 return;
             }
             Log?.Invoke($"Loading the host's world ({data.Length / 1024} KB)...");
+            usedClientSaveDir = true;
             game.Send($"save_set_subdirectory {ClientSaveDir}");
             game.Send("amp_unload");
             game.Send($"load {SyncSave}");
@@ -1009,6 +1035,14 @@ namespace AlyxMP
             else server?.Send(Msg.State, st.Wire());
         }
 
+        void OnLocalHands(HandState hs)
+        {
+            var me = Me;
+            if (!Active || me == null) return;
+            if (IsHost) Broadcast(Msg.Hands, $"{me.Id}\t{hs.Wire()}");
+            else server?.Send(Msg.Hands, hs.Wire());
+        }
+
         void OnLocalShot(int weapon)
         {
             if (!Active) return;
@@ -1048,6 +1082,8 @@ namespace AlyxMP
         void OnLocalSaveLoaded()
         {
             if (!Active || !IsHost) return;
+            journal.Clear();
+            journalMap = game.Map;
             var others = players.Values.Where(p => p.Conn != null).ToList();
             if (others.Count == 0) return;
             foreach (var p in others) WantSync(p);
@@ -1127,6 +1163,7 @@ namespace AlyxMP
             placeAfterLoad = false;
             syncing = false;
             mismatchSince = null;
+            mismatchGraceNotified = false;
             if (pendingJournal != null && map == pendingMap)
             {
                 // "J": replayed in order, as a catch-up rather than as live events
@@ -1173,19 +1210,36 @@ namespace AlyxMP
         void FlushWorld()
         {
             if (DateTime.UtcNow >= nextSizeCheck) SendScreenSize(false);
-            if (worldOut.Count == 0) return;
-            var sb = new StringBuilder("amp_w");
-            foreach (var entry in worldOut)
+            if (worldOut.Count > 0)
             {
-                if (sb.Length + entry.Length + 3 > 900)
+                var sb = new StringBuilder("amp_w");
+                foreach (var entry in worldOut)
                 {
-                    game.Send(sb.ToString());
-                    sb.Clear().Append("amp_w");
+                    if (sb.Length > 5 && sb.Length + entry.Length + 3 > 900)
+                    {
+                        game.Send(sb.ToString());
+                        sb.Clear().Append("amp_w");
+                    }
+                    sb.Append(" ~ ").Append(entry);
                 }
-                sb.Append(" ~ ").Append(entry);
+                if (sb.Length > 5) game.Send(sb.ToString());
+                worldOut.Clear();
             }
-            if (sb.Length > 5) game.Send(sb.ToString());
-            worldOut.Clear();
+            if (handsOut.Count > 0)
+            {
+                var sb = new StringBuilder("amp_h");
+                foreach (var entry in handsOut.Values)
+                {
+                    if (sb.Length > 5 && sb.Length + entry.Length + 3 > 900)
+                    {
+                        game.Send(sb.ToString());
+                        sb.Clear().Append("amp_h");
+                    }
+                    sb.Append(" ~ ").Append(entry);
+                }
+                if (sb.Length > 5) game.Send(sb.ToString());
+                handsOut.Clear();
+            }
         }
 
         // ------------------------------------------------------------------ UI actions
@@ -1484,6 +1538,7 @@ namespace AlyxMP
             if (host == null || !host.InLevel(now) || syncing || now < quietUntil || !game.Connected || !game.ModReady)
             {
                 mismatchSince = null;
+                mismatchGraceNotified = false;
                 return;
             }
             // main menu: join the host's world straight away. Already in a level (even the host's): that's our
@@ -1498,13 +1553,37 @@ namespace AlyxMP
             if (game.Map != host.Last.Map)
             {
                 mismatchSince = mismatchSince ?? now;
-                if ((now - mismatchSince.Value).TotalSeconds > 8)
+                var elapsed = (now - mismatchSince.Value).TotalSeconds;
+                bool cutsceneGrace = IsAdjacentScriptedTransition(game.Map, host.Last.Map);
+                int waitSeconds = cutsceneGrace ? CutsceneGraceSeconds : 8;
+                if (cutsceneGrace && !mismatchGraceNotified && elapsed >= 4)
+                {
+                    mismatchGraceNotified = true;
+                    Note("Finish your current scene - you will sync up automatically next.");
+                }
+                if (elapsed > waitSeconds)
                 {
                     mismatchSince = null;
+                    mismatchGraceNotified = false;
                     RequestSync("map");
                 }
             }
-            else mismatchSince = null;
+            else
+            {
+                mismatchSince = null;
+                mismatchGraceNotified = false;
+            }
+        }
+
+        static bool IsAdjacentScriptedTransition(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            return (a == "a1_intro_world" && b == "a1_intro_world_2")
+                || (a == "a1_intro_world_2" && b == "a1_intro_world")
+                || (a == "a1_intro_world_2" && b == "a2_quarantine_entrance")
+                || (a == "a2_quarantine_entrance" && b == "a1_intro_world_2")
+                || (a == "a5_vault" && b == "a5_ending")
+                || (a == "a5_ending" && b == "a5_vault");
         }
 
         void Publish()

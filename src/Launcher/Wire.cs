@@ -40,6 +40,7 @@ namespace AlyxMP
         Challenge = 24,  // H>C  nonce   sent on connect; Hello answers with HMAC-SHA256(code \n password, nonce \n proto),
                          //      so the join code and password never cross the network
         SaveRequest = 25,// C>H  -     a guest pressed Save in the in-game menu: the host saves (its world is everyone's)
+        Hands = 26,      // C>H  handState ; H>C id \t handState  (VR left+right hand poses)
     }
 
     /// <summary>
@@ -225,6 +226,7 @@ namespace AlyxMP
         // was first seen
         static readonly Regex RefRx = new Regex(@"^(=[A-Za-z0-9_\-.]{1,64}|[0-9a-f]{1,8}(?:#\d{1,6})?)@(-?\d{1,6}),(-?\d{1,6}),(-?\d{1,6})$");
         static readonly Regex OutputRx = new Regex(@"^On[A-Za-z0-9_]{1,48}$");
+        static readonly Regex PinTagRx = new Regex(@"^[a-z0-9_]{1,16}$");
         public const double MaxGuestDamage = 400;
 
         static bool Nums(string[] a, int from, int count, out double[] v)
@@ -279,6 +281,16 @@ namespace AlyxMP
                     if (a.Length != 9 || !Nums(a, 1, 8, out v) || v[0] < 0 || v[0] > 3) return null;
                     where = new[] { v[1], v[2], v[3] };
                     return s;
+                case "rs":
+                    where = null;
+                    return a.Length == 2 && int.TryParse(a[1], NumberStyles.Integer, Inv, out var amt) && amt > 0 && amt <= 20 ? s : null;
+                case "gg":
+                    where = null;
+                    return a.Length == 3 && (a[1] == "0" || a[1] == "1") && (a[2] == "-" || RefRx.IsMatch(a[2])) ? s : null;
+                case "pn":
+                    if (a.Length != 5 || !Nums(a, 1, 3, out v) || !PinTagRx.IsMatch(a[4])) return null;
+                    where = v;
+                    return s;
             }
             return null;
         }
@@ -287,7 +299,7 @@ namespace AlyxMP
         public static bool HostOnlyWorld(string s)
         {
             var kind = s.Length > 2 && s[2] == ' ' ? s.Substring(0, 2) : "";
-            return kind == "nh" || kind == "np" || kind == "ne" || kind == "na" || kind == "pa";
+            return kind == "nh" || kind == "np" || kind == "ne" || kind == "na" || kind == "pa" || kind == "rg";
         }
 
         public static string Zone(string s) => s == "-" || (s != null && ZoneRx.IsMatch(s)) ? s : null;
@@ -304,12 +316,33 @@ namespace AlyxMP
             if (map == null) return null;
             var n = new double[7];
             for (int i = 0; i < 7; i++) if (!Num(p[i + 1], out n[i])) return null;
-            if (!int.TryParse(p[8], out var flags) || flags < 0 || flags > 255) return null;
-            if (!int.TryParse(p[9], out var weapon) || weapon < 0 || weapon > 3) return null;
+            if (!int.TryParse(p[8], NumberStyles.Integer, Inv, out var flags) || flags < 0 || flags > 255) return null;
+            if (!int.TryParse(p[9], NumberStyles.Integer, Inv, out var weapon) || weapon < 0 || weapon > 15) return null;
             return new PlayerState
             {
                 Map = map, Time = n[0], X = n[1], Y = n[2], Z = n[3], Yaw = n[4], Pitch = n[5], EyeHeight = n[6],
                 Flags = flags, Weapon = weapon,
+            };
+        }
+
+        /// <summary>map st lx ly lz lp lyaw lr rx ry rz rp ryaw rr hflags offItem upFlags</summary>
+        public static HandState Hands(string raw)
+        {
+            var p = (raw ?? "").Split(' ');
+            if (p.Length != 17) return null;
+            var map = Map(p[0]);
+            if (map == null) return null;
+            var n = new double[13];
+            for (int i = 0; i < 13; i++) if (!Num(p[i + 1], out n[i])) return null;
+            if (!int.TryParse(p[14], NumberStyles.Integer, Inv, out var flags) || flags < 0 || flags > 255) return null;
+            if (!int.TryParse(p[15], NumberStyles.Integer, Inv, out var offItem) || offItem < 0 || offItem > 15) return null;
+            if (!int.TryParse(p[16], NumberStyles.Integer, Inv, out var upFlags) || upFlags < 0 || upFlags > 4095) return null;
+            return new HandState
+            {
+                Map = map, Time = n[0],
+                LX = n[1], LY = n[2], LZ = n[3], LP = n[4], LYaw = n[5], LR = n[6],
+                RX = n[7], RY = n[8], RZ = n[9], RP = n[10], RYaw = n[11], RR = n[12],
+                Flags = flags, OffItem = offItem, UpFlags = upFlags,
             };
         }
 
@@ -402,5 +435,17 @@ namespace AlyxMP
         /// <summary>The exact argument list amp_s expects after the player id.</summary>
         public string Wire() =>
             $"{Map} {Clean.F(Time)} {Clean.F(X)} {Clean.F(Y)} {Clean.F(Z)} {Clean.F(Yaw)} {Clean.F(Pitch)} {Clean.F(EyeHeight)} {Flags} {Weapon}";
+    }
+
+    sealed class HandState
+    {
+        public string Map;
+        public double Time, LX, LY, LZ, LP, LYaw, LR, RX, RY, RZ, RP, RYaw, RR;
+        public int Flags;
+        public int OffItem, UpFlags;
+
+        /// <summary>The exact argument list amp_h expects after the player id.</summary>
+        public string Wire() =>
+            $"{Map} {Time.ToString("0.###", CultureInfo.InvariantCulture)} {Clean.F(LX)} {Clean.F(LY)} {Clean.F(LZ)} {Clean.F(LP)} {Clean.F(LYaw)} {Clean.F(LR)} {Clean.F(RX)} {Clean.F(RY)} {Clean.F(RZ)} {Clean.F(RP)} {Clean.F(RYaw)} {Clean.F(RR)} {Flags} {OffItem} {UpFlags}";
     }
 }
