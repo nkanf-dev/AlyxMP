@@ -2,12 +2,22 @@
   <img src="docs/trailer.webp" alt="Alyx Multiplayer trailer: two players together in Half-Life: Alyx" width="100%">
 </p>
 
-# Alyx Multiplayer
+# [WIP] Alyx Multiplayer (VR-First Fork)
+
+> **Work in Progress:** This repository is an active VR-first fork of [`Requiem-Software/AlyxMP`](https://github.com/Requiem-Software/AlyxMP) (GPL-3.0).  
+> It is currently under active development and has not published release binaries yet — see **Build it yourself** below if you want to test from source.
 
 Play Half-Life: Alyx with your friends. One of you hosts, the others join, and you play through the story
 together. Works with a VR headset, or with mouse and keyboard thanks to [HLA NoVR](https://github.com/HLANoVR/HLA-NoVR).
 
-**[Download the latest version](https://github.com/Requiem-Software/AlyxMP/releases/latest)** (Windows, free)
+## Fork Goals (In Progress)
+
+- **VR 6DoF Hand & Head Sync:** Track left/right VR gloves (`GetVRHand`) and full HMD pitch/yaw/roll so VR players see each other wave, gesture, aim, and hold weapons naturally.
+- **Native VR Physics Grab & Gravity Gloves:** Track `item_pickup` / `item_released` / `grabbity_glove_pull` events so carried objects do not drop after 0.6s or get stolen by remote audits.
+- **VR Combat & Campaign Parity:** Enable VR weapon tracers, physical reload animations, laser-sight sync, shared resin drops, and full hostile AI tracking for Jeff (`npc_zombie_blind`) and `npc_strider`.
+- **Launcher & Session Reliability:** Expose overlay/VR display switches in the desktop launcher UI, resolve slow-client 75s level-load hold deadlocks, clear client save subdirectories on leave, and reset host replay journals on same-map reload.
+
+*(Upstream stable releases live at [`Requiem-Software/AlyxMP/releases`](https://github.com/Requiem-Software/AlyxMP/releases).)*
 
 ## Install
 
@@ -62,7 +72,7 @@ signed, and a few things it really does look suspicious to them:
 
 All the code is here, so you can read it or build it yourself. To check that your installer is the
 real one, compare its hash with the `sha256` next to the file on the
-[releases page](https://github.com/Requiem-Software/AlyxMP/releases):
+[releases page](https://github.com/nkanf-dev/AlyxMP/releases):
 
 ```powershell
 Get-FileHash AlyxMP-Setup.exe
@@ -74,4 +84,4 @@ Install the .NET SDK, run `build.ps1`, and the installer lands in `dist/`.
 
 ---
 
-Fan-made and not affiliated with Valve. HLA NoVR is made by the NoVR team (GPL-3.0).
+Fan-made and not affiliated with Valve. Forked from [Requiem-Software/AlyxMP](https://github.com/Requiem-Software/AlyxMP); HLA NoVR is made by the NoVR team (GPL-3.0).
