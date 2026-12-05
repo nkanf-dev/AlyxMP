@@ -419,7 +419,7 @@ end
 
 local function propClass(e)
     local class = e:GetClassname()
-    return (PROP_CLASSES[class] or class:sub(1, 5) == "item_") and (not e:GetMoveParent() or isVRHeld(e)) and not questItem(e)
+    return (PROP_CLASSES[class] or class:sub(1, 5) == "item_") and not e:GetMoveParent() and not questItem(e)
 end
 
 local function claimProp(e)
@@ -699,12 +699,23 @@ local function scanItems(now, p)
             W.items[e] = nil
             W.suppressItem[it.ref] = nil
         else
-            it.pos = e:GetOrigin()
+            local mp = e:GetMoveParent()
+            if mp and IsValidEntity(mp) then
+                local pc = mp:GetClassname()
+                if pc:sub(1, 11) == "hlvr_weapon" or pc:sub(1, 5) == "item_" or pc == "hlvr_multitool" then
+                    -- loaded into a gun/clip/tool: never broadcast pg when it is fired or consumed
+                    W.items[e] = nil
+                else
+                    it.pos = mp:GetOrigin()
+                end
+            else
+                it.pos = e:GetOrigin()
+            end
         end
     end
     for _, e in ipairs(Entities:FindAllInSphere(here, ITEM_RADIUS)) do
         local class = e:GetClassname()
-        if class:sub(1, 5) == "item_" and not personalItem(class) and not questItem(e) and not W.items[e] then
+        if class:sub(1, 5) == "item_" and not e:GetMoveParent() and not personalItem(class) and not questItem(e) and not W.items[e] then
             W.items[e] = { ref = refOf(e), pos = e:GetOrigin(), resin = class:sub(1, #RESIN_PREFIX) == RESIN_PREFIX }
         end
     end
@@ -1801,7 +1812,7 @@ end
 -- it a moment ago: the host may not have heard yet)
 local function onPropAudit(ref, pos, ax, ay, az)
     local e = resolve(ref)
-    if not e or not propClass(e) or held(e) then return end
+    if not e or e:GetMoveParent() or not propClass(e) or held(e) then return end
     local st = W.props[e]
     if st and (st.owner or st.remote or Time() < (st.quietUntil or 0) + 3) then return end
     local a = e:GetAngles()
@@ -2021,7 +2032,7 @@ function W.Receive(from, kind, a)
         if az then onPropMsg(from, ref, kind == "pr", x, y, z, ax, ay, az) end
     elseif kind == "pg" then
         local e = resolve(ref)
-        if e and e:GetClassname():sub(1, 5) == "item_" and not personalItem(e:GetClassname()) and not questItem(e) and not held(e) then
+        if e and not e:GetMoveParent() and e:GetClassname():sub(1, 5) == "item_" and not personalItem(e:GetClassname()) and not questItem(e) and not held(e) then
             W.suppressItem[ref] = true
             W.props[e] = nil
             e:Kill()

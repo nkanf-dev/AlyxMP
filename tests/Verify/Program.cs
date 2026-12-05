@@ -248,6 +248,22 @@ namespace AlyxMP.Verify
                 Assert(ReadNumber(sharedLua, "#_MOCK.EntitiesByClass('info_hlvr_equip_player')") == 1, "Client must ignore !multitool");
                 sharedLua.DoString("_MOCK.RunCommand('amp_cfg role host'); _MOCK.RunCommand('amp_give multitool'); _MOCK.RunCommand('amp_chat Host !multitool'); _MOCK.StepTime(0.05)");
                 Assert(ReadNumber(sharedLua, "#_MOCK.EntitiesByClass('info_hlvr_equip_player')") >= 3, "amp_give and host !multitool should spawn info_hlvr_equip_player");
+
+                // Regression: parented shotgun shell inside hlvr_weapon_shotgun must NEVER be tracked in W.items, emit pg, or be killed by pg!
+                sharedLua.DoString(@"
+                    _TEST_SG = _MOCK.SpawnEntity('hlvr_weapon_shotgun', { targetname = 'sg1', origin = '50 0 40' })
+                    _TEST_SHELL = _MOCK.SpawnEntity('item_hlvr_clip_shotgun_single', { targetname = 'sh_in_gun', origin = '50 0 40' })
+                    _TEST_SHELL:SetParent(_TEST_SG, '')
+                    _MOCK.ClearLogs()
+                    _MOCK.StepTime(0.3)
+                    local shRef = AMP.World.RefOf(_TEST_SHELL)
+                    _MOCK.RunCommand('amp_w ~ 2 pg ' .. shRef)
+                    _MOCK.StepTime(0.05)
+                ");
+                Assert(ReadBool(sharedLua, "IsValidEntity(_TEST_SHELL)"), "Parented shotgun shell must NEVER be killed by pg");
+                Assert(ReadBool(sharedLua, "AMP.World.IsHeld ~= nil"), "World helper missing");
+                sharedLua.DoString("_TEST_SHELL:Kill(); _MOCK.StepTime(0.3)");
+                Assert(!ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w pg ")), "Consumed parented shotgun shell must NEVER emit pg");
             });
 
             Check("precache.lua precaches tool/upgrade .vmdls + materials/sprites/laserbeam.vmat & bluelaser1.vmat", () =>

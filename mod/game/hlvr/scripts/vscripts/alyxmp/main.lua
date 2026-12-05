@@ -260,8 +260,9 @@ function VR.setBeam(pp, key, on, p0, p1, tex, color, width, noise)
     if not (b and IsValidEntity(b.beam) and IsValidEntity(b.a) and IsValidEntity(b.b)
         and b.tex == tex and b.color == color) then
         VR.clearBeam(pp, key)
-        local aName = UniqueString(PROP_NAME .. "_b0")
-        local bName = UniqueString(PROP_NAME .. "_b1")
+        local tagId = tostring(pp.id or pp.from or 0) .. "_" .. tostring(key)
+        local aName = PROP_NAME .. "_b0_" .. tagId
+        local bName = PROP_NAME .. "_b1_" .. tagId
         local a = SpawnEntityFromTableSynchronous("info_target", {
             targetname = aName, origin = vecStr(p0),
         })
