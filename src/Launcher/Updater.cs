@@ -30,10 +30,10 @@ namespace AlyxMP
     /// </summary>
     static class Updater
     {
-        const string ReleasesApi = "https://api.github.com/repos/Requiem-Software/AlyxMP/releases?per_page=30";
+        const string ReleasesApi = "https://api.github.com/repos/nkanf-dev/AlyxMP/releases?per_page=30";
         const string SetupAsset = "AlyxMP-Setup.exe";
         // setups only ever come from this repository's own release downloads
-        const string DownloadPrefix = "https://github.com/Requiem-Software/AlyxMP/releases/download/";
+        const string DownloadPrefix = "https://github.com/nkanf-dev/AlyxMP/releases/download/";
 
         public static Version Current => ParseVersion(ModFiles.Version);
 

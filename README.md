@@ -4,11 +4,13 @@
 
 # [WIP] Alyx Multiplayer (VR-First Fork)
 
-> **Work in Progress:** This repository is an active VR-first fork of [`Requiem-Software/AlyxMP`](https://github.com/Requiem-Software/AlyxMP) (GPL-3.0).  
-> It is currently under active development and has not published release binaries yet — see **Build it yourself** below if you want to test from source.
+> **Work in Progress:** This repository is a VR-first fork of [`Requiem-Software/AlyxMP`](https://github.com/Requiem-Software/AlyxMP) (GPL-3.0).  
+> VR-first features are verified against the offline Lua 5.4 / C# test suite and single-PC `hlvr.exe` VConsole tests; full two-headset live playtesting is still pending.
 
 Play Half-Life: Alyx with your friends. One of you hosts, the others join, and you play through the story
 together. Works with a VR headset, or with mouse and keyboard thanks to [HLA NoVR](https://github.com/HLANoVR/HLA-NoVR).
+
+**[Download the latest version (v1.0.0)](https://github.com/nkanf-dev/AlyxMP/releases/latest)** (Windows, free)
 
 ## VR-First Fork Additions (Implemented in Source, Pending Full Two-Headset Playtest)
 

@@ -13,7 +13,7 @@ namespace AlyxMP
     /// </summary>
     static class ModFiles
     {
-        public const string Version = "0.6.2";
+        public const string Version = "1.0.0";
         /// <summary>The version as the launcher and setup show it (update checks use the number above).</summary>
         public const string Label = Version;
         public const string HookLine = "script_reload_code alyxmp/main";
