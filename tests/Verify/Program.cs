@@ -185,6 +185,7 @@ namespace AlyxMP.Verify
             {
                 var sessionText = File.ReadAllText(Path.Combine(repoRoot, "src", "Launcher", "Session.cs"));
                 Assert(sessionText.Contains("public const int Proto = 5;"), "Session.Proto != 5");
+                Assert(!sessionText.Contains("was sending far too much"), "Session.Allowed must not disconnect authenticated players");
                 Assert(sessionText.Contains("JournalKinds") && !sessionText.Contains("\"rs\"") && !sessionText.Contains("\"gg\"") && !sessionText.Contains("\"rg\""),
                     "Live-only verbs must not be inside JournalKinds");
                 Assert(sessionText.Contains("{ \"pn\", 6000 }"), "Session.WorldRange missing pn=6000");

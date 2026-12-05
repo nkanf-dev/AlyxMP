@@ -29,10 +29,8 @@ namespace AlyxMP
         public bool WantsMapSync;        // host side: a VR player waiting for the level + journal
         public bool IsVR;                // host side: as their last sync request / state said
         public string RosterMap;         // client side: what the host last told us
-        // host side: how much of each message a guest may send (see Session.Limits), and what got dropped
+        // host side: per-message rate buckets for heavy/chat actions (see Session.Limits)
         public readonly Dictionary<Msg, Bucket> Limits = new Dictionary<Msg, Bucket>();
-        public int Dropped;
-        public DateTime DroppedSince;
 
         public string Map => Last?.Map ?? RosterMap;
         public bool InLevel(DateTime now) =>
@@ -76,6 +74,8 @@ namespace AlyxMP
         readonly Timer worldFlush;
         readonly List<string> worldOut = new List<string>();
         readonly Dictionary<int, string> handsOut = new Dictionary<int, string>();
+        readonly Dictionary<int, PlayerState> stateOut = new Dictionary<int, PlayerState>();
+        readonly Dictionary<int, string> hostHandsBroadcast = new Dictionary<int, string>();
         int ticks;
         string myName = "Player";
 
@@ -88,14 +88,12 @@ namespace AlyxMP
         const int MaxPending = 8;          // connections that haven't finished joining, in all...
         const int MaxPendingPerIp = 3;     // ...and from one address
         const int JoinSeconds = 6;         // to answer the challenge
-        // what a guest may send, per second (and in a burst); a guest that keeps going over is dropped
+        // only throttle expensive disk/save actions and chat spam; normal gameplay packets are never capped/kicked
         static readonly Dictionary<Msg, double[]> Limits = new Dictionary<Msg, double[]>
         {
-            { Msg.State, new double[] { 40, 80 } }, { Msg.Hands, new double[] { 40, 80 } }, { Msg.Shot, new double[] { 25, 40 } },
-            { Msg.World, new double[] { 120, 400 } }, { Msg.Chat, new double[] { 2, 6 } },
-            { Msg.Kill, new double[] { 10, 20 } }, { Msg.Zone, new double[] { 5, 10 } },
-            { Msg.SyncRequest, new double[] { 0.1, 2 } }, { Msg.Arrived, new double[] { 1, 4 } },
-            { Msg.Pong, new double[] { 4, 8 } }, { Msg.SaveRequest, new double[] { 0.1, 1 } },
+            { Msg.Chat, new double[] { 5, 15 } },
+            { Msg.SyncRequest, new double[] { 0.2, 3 } },
+            { Msg.SaveRequest, new double[] { 0.2, 2 } },
         };
         // how far from where a guest stands what it reports may happen (world message kind -> units)
         static readonly Dictionary<string, double> WorldRange = new Dictionary<string, double>
@@ -308,6 +306,8 @@ namespace AlyxMP
                 game.Send("amp_hold 0");
             }
             handsOut.Clear();
+            stateOut.Clear();
+            hostHandsBroadcast.Clear();
             mismatchSince = null;
             mismatchGraceNotified = false;
             zoneStatus = "-";
@@ -429,27 +429,12 @@ namespace AlyxMP
             conn.Send(Msg.Challenge, nonce);
         }
 
-        /// <summary>
-        /// Whether a guest may send this now. Over the limit it's dropped; a guest that keeps flooding is
-        /// disconnected (the session thread is everyone's, it mustn't drown in one player's messages).
-        /// </summary>
+        /// <summary>Rate-limit only heavy disk/save/chat triggers; never disconnect authenticated players on bursts.</summary>
         bool Allowed(Player p, Msg type)
         {
             if (!Limits.TryGetValue(type, out var lim)) return true;
             if (!p.Limits.TryGetValue(type, out var b)) p.Limits[type] = b = new Bucket(lim[0], lim[1]);
-            if (b.Take()) return true;
-            var now = DateTime.UtcNow;
-            if ((now - p.DroppedSince).TotalSeconds > 10)
-            {
-                p.DroppedSince = now;
-                p.Dropped = 0;
-            }
-            if (++p.Dropped == 400)
-            {
-                Log?.Invoke($"{p.Name} was sending far too much ({type}) - disconnected.");
-                Reject(p.Conn, "Disconnected: too many messages.");
-            }
-            return false;
+            return b.Take();
         }
 
         /// <summary>A guest's report of something that happened at `where` has to be near where they are.</summary>
@@ -530,14 +515,14 @@ namespace AlyxMP
                     p.Last = st;
                     p.LastStateAt = now;
                     p.IsVR = st.VR;
-                    ForwardState(p, st, now);
-                    Broadcast(Msg.State, $"{p.Id}\t{st.Wire()}", p);
+                    stateOut[p.Id] = st;
                     break;
                 case Msg.Hands:
                     var hs = Clean.Hands(Text(body));
                     if (hs == null) return;
-                    if (hs.Map == game.Map) handsOut[p.Id] = $"{p.Id} {hs.Wire()}";
-                    Broadcast(Msg.Hands, $"{p.Id}\t{hs.Wire()}", p);
+                    var hwire = hs.Wire();
+                    if (hs.Map == game.Map) handsOut[p.Id] = $"{p.Id} {hwire}";
+                    hostHandsBroadcast[p.Id] = hwire;
                     break;
                 case Msg.Shot:
                     if (int.TryParse(Text(body), out var w) && w >= 0 && w <= 3)
@@ -605,6 +590,9 @@ namespace AlyxMP
             if (!(conn.Tag is Player p) || !players.ContainsKey(p.Id)) return;
             players.Remove(p.Id);
             arrived.Remove(p.Id);
+            handsOut.Remove(p.Id);
+            stateOut.Remove(p.Id);
+            hostHandsBroadcast.Remove(p.Id);
             CheckRelease();
             Broadcast(Msg.PlayerLeft, p.Id.ToString());
             game.Send($"amp_rm {p.Id}");
@@ -1209,7 +1197,27 @@ namespace AlyxMP
 
         void FlushWorld()
         {
-            if (DateTime.UtcNow >= nextSizeCheck) SendScreenSize(false);
+            var now = DateTime.UtcNow;
+            if (now >= nextSizeCheck) SendScreenSize(false);
+            if (stateOut.Count > 0)
+            {
+                foreach (var kv in stateOut)
+                {
+                    if (!players.TryGetValue(kv.Key, out var sp) || sp.Conn == null) continue;
+                    ForwardState(sp, kv.Value, now);
+                    Broadcast(Msg.State, $"{sp.Id}\t{kv.Value.Wire()}", sp);
+                }
+                stateOut.Clear();
+            }
+            if (hostHandsBroadcast.Count > 0)
+            {
+                foreach (var kv in hostHandsBroadcast)
+                {
+                    if (!players.TryGetValue(kv.Key, out var hp) || hp.Conn == null) continue;
+                    Broadcast(Msg.Hands, $"{hp.Id}\t{kv.Value}", hp);
+                }
+                hostHandsBroadcast.Clear();
+            }
             if (worldOut.Count > 0)
             {
                 var sb = new StringBuilder("amp_w");
