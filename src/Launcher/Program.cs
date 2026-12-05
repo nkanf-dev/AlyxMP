@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -37,9 +38,40 @@ namespace AlyxMP
 
     static class Program
     {
+        static readonly object asmLock = new object();
+        static Assembly concentusAsm;
+
+        static void RegisterEmbeddedAssemblies()
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
+            {
+                var shortName = new AssemblyName(e.Name).Name;
+                if (!string.Equals(shortName, "Concentus", StringComparison.OrdinalIgnoreCase)) return null;
+                lock (asmLock)
+                {
+                    if (concentusAsm != null) return concentusAsm;
+                    using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("AlyxMP.Concentus.dll"))
+                    {
+                        if (stream == null) return null;
+                        var data = new byte[stream.Length];
+                        int read = 0;
+                        while (read < data.Length)
+                        {
+                            int n = stream.Read(data, read, data.Length - read);
+                            if (n <= 0) break;
+                            read += n;
+                        }
+                        concentusAsm = Assembly.Load(data);
+                        return concentusAsm;
+                    }
+                }
+            };
+        }
+
         [STAThread]
         static void Main(string[] args)
         {
+            RegisterEmbeddedAssemblies();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Theme.Init();

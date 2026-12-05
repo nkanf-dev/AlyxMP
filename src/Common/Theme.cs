@@ -38,7 +38,8 @@ namespace AlyxMP
             catch (Exception) { }
             float byDpi = dpi / 96f;
             float byScreen = Screen.PrimaryScreen.Bounds.Height / 1080f;
-            Scale = Math.Max(1f, Math.Min(3f, Math.Max(byDpi, byScreen)));
+            float maxFit = Screen.PrimaryScreen.WorkingArea.Height / 820f;
+            Scale = Math.Max(1f, Math.Min(3f, Math.Min(Math.Max(byDpi, byScreen), maxFit)));
 
             // sizes in pixels so Windows doesn't scale them a second time
             Ui = PxFont("Tahoma", 11.5f, FontStyle.Regular);
@@ -127,7 +128,7 @@ namespace AlyxMP
             {
                 using (var pen = new Pen(Border))
                     e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
-                TextRenderer.DrawText(e.Graphics, caption.ToUpperInvariant(), Header, new Point(Px(8), Px(6)), Accent);
+                TextRenderer.DrawText(e.Graphics, caption.ToUpperInvariant(), Header, new Point(Px(8), Px(6)), Accent, TextFormatFlags.NoPrefix);
             };
             return p;
         }

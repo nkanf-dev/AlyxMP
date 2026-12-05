@@ -14,6 +14,13 @@ using System.Threading.Tasks;
 
 namespace AlyxMP
 {
+    enum WorldLimitKind
+    {
+        Spawn,
+        Resin,
+        CoopAid,
+    }
+
     sealed class Player
     {
         public int Id;
@@ -29,8 +36,10 @@ namespace AlyxMP
         public bool WantsMapSync;        // host side: a VR player waiting for the level + journal
         public bool IsVR;                // host side: as their last sync request / state said
         public string RosterMap;         // client side: what the host last told us
-        // host side: per-message rate buckets for heavy/chat actions (see Session.Limits)
+        public uint VoiceUdpToken;       // host side: per-peer 32-bit UDP voice auth token
+        // host side: per-message and per-world-verb rate buckets (see Session.Limits / WorldRateLimits)
         public readonly Dictionary<Msg, Bucket> Limits = new Dictionary<Msg, Bucket>();
+        public readonly Dictionary<WorldLimitKind, Bucket> WorldLimits = new Dictionary<WorldLimitKind, Bucket>();
 
         public string Map => Last?.Map ?? RosterMap;
         public bool InLevel(DateTime now) =>
@@ -55,7 +64,7 @@ namespace AlyxMP
     /// </summary>
     sealed class Session : IDisposable
     {
-        public const int Proto = 5;
+        public const int Proto = 6;
         public const int DefaultPort = 27420;
         public const int MaxPlayers = 8;
         const string SyncSave = "amp_sync";
@@ -94,24 +103,34 @@ namespace AlyxMP
             { Msg.Chat, new double[] { 5, 15 } },
             { Msg.SyncRequest, new double[] { 0.2, 3 } },
             { Msg.SaveRequest, new double[] { 0.2, 2 } },
+            { Msg.Voice, new double[] { 65, 100 } },
+        };
+        static readonly Dictionary<WorldLimitKind, double[]> WorldRateLimits = new Dictionary<WorldLimitKind, double[]>
+        {
+            { WorldLimitKind.Spawn, new double[] { 2, 6 } },
+            { WorldLimitKind.Resin, new double[] { 2, 6 } },
+            { WorldLimitKind.CoopAid, new double[] { 1, 3 } },
         };
         // how far from where a guest stands what it reports may happen (world message kind -> units)
         static readonly Dictionary<string, double> WorldRange = new Dictionary<string, double>
         {
             { "p", 2500 }, { "pr", 2500 }, { "pg", 3000 }, { "bk", 3000 }, { "us", 3000 }, { "ai", 3000 },
             { "io", 6000 }, { "kd", 6000 }, { "nd", 6000 }, { "sh", 8000 }, { "pn", 6000 },
+            { "hc", 6000 }, { "cs", 6000 }, { "hl", 12000 }, { "cp", 12000 }, { "sp", 4000 },
         };
+        int hostPort;
         string zoneStatus = "-";
         string zoneGoSent;
         bool saving;
         DateTime saveStartedAt;
+        bool wipeScheduled;
 
         // host: what happened in the current level, for players who can't load the host's save
         // (VR players joining a NoVR host). Replayed in order on top of a fresh load of the level.
         readonly List<KeyValuePair<int, string>> journal = new List<KeyValuePair<int, string>>();
         string journalMap;
         const int JournalMax = 1500;
-        static readonly HashSet<string> JournalKinds = new HashSet<string> { "tg", "io", "us", "pg", "bk", "kd", "pr", "ai" };
+        static readonly HashSet<string> JournalKinds = new HashSet<string> { "tg", "io", "us", "pg", "bk", "kd", "pr", "ai", "hc", "cs" };
 
         // level changes: whoever finishes loading first waits (paused) for the others
         bool levelChange;
@@ -126,6 +145,12 @@ namespace AlyxMP
 
         // client
         Connection server;
+        IPAddress hostIp;
+        int remotePort;
+        string lastJoinAddress;
+        bool manualStop;
+        int joinGen;
+        int reconnectAttempts;
         string joinPassword, joinCodeGiven;
         DateTime connectedAt;
         string pendingMap;
@@ -163,12 +188,40 @@ namespace AlyxMP
             game.Zone += z => Post(() => OnLocalZone(z));
             game.Kill += k => Post(() => OnLocalKill(k));
             game.Died += () => Post(OnLocalDied);
+            game.CoopWipe += () => Post(OnLocalCoopWipe);
+            game.CoopDead += () => Post(OnLocalCoopDead);
             game.Transition += () => Post(OnLocalTransition);
             game.SaveWritten += path => Post(() => OnSaveWritten(path));
             game.SaveLoaded += map => Post(OnLocalSaveLoaded);
             game.World += payload => Post(() => OnLocalWorld(payload));
             game.Desync += why => Post(() => OnDesync(why));
             worldFlush = new Timer(_ => Post(FlushWorld), null, 15, 15);
+        }
+
+        public VoiceEngine Voice { get; private set; }
+
+        public void AttachVoice(VoiceEngine v)
+        {
+            Voice = v;
+            if (v == null) return;
+            v.SendTcpVoice = pkt => Post(() =>
+            {
+                if (!Active) return;
+                if (!IsHost) server?.Send(Msg.Voice, pkt);
+                else BroadcastRaw(Msg.Voice, pkt, null);
+            });
+            v.SendTcpVoiceToPeer = (peerId, pkt) => Post(() =>
+            {
+                if (!Active || !IsHost) return;
+                if (players.TryGetValue(peerId, out var p) && p.Conn != null)
+                    p.Conn.Send(Msg.Voice, pkt);
+            });
+            v.UdpPortBound = port => Post(() =>
+            {
+                if (!Active || !IsHost || port <= 0) return;
+                foreach (var p in players.Values)
+                    if (p.Conn != null) p.Conn.Send(Msg.VoiceControl, $"udpPort\t{port}\t{p.VoiceUdpToken}");
+            });
         }
 
         void Work()
@@ -180,9 +233,9 @@ namespace AlyxMP
             }
         }
 
-        void Post(Action a)
+        bool Post(Action a)
         {
-            try { queue.Add(a); } catch (InvalidOperationException) { }
+            try { queue.Add(a); return true; } catch (InvalidOperationException) { return false; }
         }
 
         Player Me => players.TryGetValue(MyId, out var p) ? p : null;
@@ -191,19 +244,25 @@ namespace AlyxMP
 
         // ------------------------------------------------------------------ public API (any thread)
 
-        public void Host(string name, int port, string pw, string code) => Post(() => DoHost(name, port, pw, code));
-        public void Join(string name, string address, string pw) => Post(() => DoJoin(name, address, pw));
-        public void Stop() => Post(DoStop);
+        public void Host(string name, int port, string pw, string code) => Post(() => { manualStop = true; DoHost(name, port, pw, code); });
+        public void Join(string name, string address, string pw) => Post(() => { manualStop = false; reconnectAttempts = 0; DoJoin(name, address, pw); });
+        public void Stop() => Post(() => { manualStop = true; DoStop(); });
         public void SendChat(string text) => Post(() => DoChat(text));
         public void Resync() => Post(DoResync);
         /// <summary>Save from the in-game menu: the host saves; a guest asks the host to.</summary>
         public void SaveGame() => Post(DoSaveGame);
+        public void NotifySpeaking(int id, bool talking) => Post(() =>
+        {
+            if (Active && game.InLevel) game.Send($"amp_talk {id} {(talking ? 1 : 0)}");
+        });
 
         // ------------------------------------------------------------------ session start/stop
 
         void DoHost(string name, int port, string pw, string code)
         {
             DoStop();
+            joinGen++;
+            hostPort = port;
             myName = Clean.Name(name);
             password = pw ?? "";
             joinCode = (code ?? "").Trim().ToUpperInvariant();
@@ -234,6 +293,8 @@ namespace AlyxMP
                     Post(() => OnAccepted(c));
                 }
             }) { IsBackground = true, Name = "accept" }.Start();
+            Voice?.ConfigureSession(true, 1);
+            Voice?.StartUdp(port);
             Status = $"Hosting on port {port}";
             Log?.Invoke($"Hosting on port {port}. Waiting for players...");
             ApplyMpConfig();
@@ -243,6 +304,7 @@ namespace AlyxMP
         void DoJoin(string name, string address, string pw)
         {
             DoStop();
+            int gen = ++joinGen;
             myName = Clean.Name(name);
             if (!TryParseAddress(address, out var host, out var port, out var code))
             {
@@ -254,6 +316,8 @@ namespace AlyxMP
                 Log?.Invoke("That address has no join code. Paste the host's full address - it ends in #CODE.");
                 return;
             }
+            lastJoinAddress = address;
+            remotePort = port;
             joinCodeGiven = code;
             joinPassword = pw ?? "";
             Status = $"Connecting to {host}:{port}...";
@@ -269,23 +333,57 @@ namespace AlyxMP
                 }
                 catch (Exception e)
                 {
-                    c.Close();
+                    try { c.Close(); } catch (Exception) { }
                     var why = (e as AggregateException)?.InnerException?.Message ?? e.Message;
                     Post(() =>
                     {
+                        if (gen != joinGen || manualStop) return;
                         Log?.Invoke($"Couldn't connect to {host}:{port}: {why}");
-                        Status = "Not in a session";
-                        Publish();
+                        if (reconnectAttempts > 0 && reconnectAttempts < 3)
+                        {
+                            ScheduleReconnect(myName, address, joinPassword, gen);
+                        }
+                        else
+                        {
+                            Status = "Not in a session";
+                            Publish();
+                        }
                     });
                     return;
                 }
-                Post(() => OnConnected(c));
+                if (!Post(() => OnConnected(c, gen)))
+                {
+                    try { c.Close(); } catch (Exception) { }
+                }
             });
+        }
+
+        void ScheduleReconnect(string nm, string addr, string pw, int gen)
+        {
+            reconnectAttempts++;
+            int attempt = reconnectAttempts;
+            Log?.Invoke($"Connection dropped - trying to reconnect ({attempt}/3)...");
+            Status = $"Reconnecting ({attempt}/3)...";
+            Publish();
+            Task.Delay(3000).ContinueWith(_ => Post(() =>
+            {
+                if (gen != joinGen || manualStop || Active) return;
+                DoJoin(nm, addr, pw);
+            }));
         }
 
         void DoStop()
         {
-            if (!Active && listener == null && server == null) return;
+            joinGen++;
+            if (!Active && listener == null && server == null)
+            {
+                if (Status != "Not in a session")
+                {
+                    Status = "Not in a session";
+                    Publish();
+                }
+                return;
+            }
             try { listener?.Stop(); } catch (Exception) { }
             listener = null;
             foreach (var p in players.Values) p.Conn?.Close();
@@ -295,6 +393,9 @@ namespace AlyxMP
             server?.Close();
             server = null;
             players.Clear();
+            Voice?.ClearPeers();
+            Voice?.StopUdp();
+            wipeScheduled = false;
             Active = false;
             IsHost = false;
             MyId = 0;
@@ -305,9 +406,17 @@ namespace AlyxMP
                 Freeze(false);
                 game.Send("amp_hold 0");
             }
+            worldOut.Clear();
             handsOut.Clear();
             stateOut.Clear();
             hostHandsBroadcast.Clear();
+            arrived.Clear();
+            levelChange = false;
+            levelFrom = null;
+            pendingJournal = null;
+            pendingMap = null;
+            journal.Clear();
+            journalMap = null;
             mismatchSince = null;
             mismatchGraceNotified = false;
             zoneStatus = "-";
@@ -429,12 +538,27 @@ namespace AlyxMP
             conn.Send(Msg.Challenge, nonce);
         }
 
-        /// <summary>Rate-limit only heavy disk/save/chat triggers; never disconnect authenticated players on bursts.</summary>
+        /// <summary>Rate-limit only heavy disk/save/chat/voice triggers; never disconnect authenticated players on bursts.</summary>
         bool Allowed(Player p, Msg type)
         {
             if (!Limits.TryGetValue(type, out var lim)) return true;
             if (!p.Limits.TryGetValue(type, out var b)) p.Limits[type] = b = new Bucket(lim[0], lim[1]);
             return b.Take();
+        }
+
+        bool AllowedWorld(Player p, WorldLimitKind kind)
+        {
+            if (!WorldRateLimits.TryGetValue(kind, out var lim)) return true;
+            if (!p.WorldLimits.TryGetValue(kind, out var b)) p.WorldLimits[kind] = b = new Bucket(lim[0], lim[1]);
+            return b.Take();
+        }
+
+        static uint NewUdpToken()
+        {
+            var bytes = new byte[4];
+            using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) rng.GetBytes(bytes);
+            uint token = BitConverter.ToUInt32(bytes, 0);
+            return token == 0 ? 1u : token;
         }
 
         /// <summary>A guest's report of something that happened at `where` has to be near where they are.</summary>
@@ -486,7 +610,8 @@ namespace AlyxMP
                     Reject(conn, "The game is full.");
                     return;
                 }
-                var np = new Player { Id = nextId++, Name = UniqueName(Clean.Name(f[2])), Conn = conn };
+                uint udpToken = NewUdpToken();
+                var np = new Player { Id = nextId++, Name = UniqueName(Clean.Name(f[2])), Conn = conn, VoiceUdpToken = udpToken };
                 conn.Tag = np;
                 players[np.Id] = np;
                 conn.Send(Msg.Welcome, np.Id.ToString());
@@ -500,6 +625,9 @@ namespace AlyxMP
                     Log?.Invoke($"Heads up: {np.Name} has a different Half-Life: Alyx build ({f[4]} vs {GamePaths.BuildId(hla)}). Saves may not load for them.");
                 if (f.Length > 5 && f[5] != (ModFiles.NoVRInstalled(hla) ? ModFiles.NoVRVersion(hla) : "-"))
                     Log?.Invoke($"Heads up: {np.Name} has a different NoVR version ({f[5]}).");
+                Voice?.RegisterPeer(np.Id, conn.RemoteAddress, udpToken);
+                int hostUdpPort = Voice != null && Voice.LocalUdpPort > 0 ? Voice.LocalUdpPort : 0;
+                conn.Send(Msg.VoiceControl, $"udpPort\t{hostUdpPort}\t{udpToken}");
                 SendRoster();
                 Publish();
                 return;
@@ -516,6 +644,7 @@ namespace AlyxMP
                     p.LastStateAt = now;
                     p.IsVR = st.VR;
                     stateOut[p.Id] = st;
+                    Voice?.UpdateRemotePose(p.Id, st.Map, st.X, st.Y, st.Z);
                     break;
                 case Msg.Hands:
                     var hs = Clean.Hands(Text(body));
@@ -568,7 +697,29 @@ namespace AlyxMP
                 case Msg.World:
                     // only what a player can cause, well-formed, and near where they are
                     var wp = Clean.GuestWorld(Text(body), out var where);
-                    if (wp == null || !Plausible(p, wp.Substring(0, wp.IndexOf(' ') < 0 ? wp.Length : wp.IndexOf(' ')), where)) return;
+                    if (wp == null) return;
+                    var kind = wp.Substring(0, wp.IndexOf(' ') < 0 ? wp.Length : wp.IndexOf(' '));
+                    if (!Plausible(p, kind, where)) return;
+                    if (wp.StartsWith("sp "))
+                    {
+                        if (!AllowedWorld(p, WorldLimitKind.Spawn)) return;
+                    }
+                    else if (wp.StartsWith("rs "))
+                    {
+                        if (!AllowedWorld(p, WorldLimitKind.Resin)) return;
+                    }
+                    else if (wp.StartsWith("cp heal ") || wp.StartsWith("cp rev "))
+                    {
+                        if (!AllowedWorld(p, WorldLimitKind.CoopAid)) return;
+                        var cpParts = wp.Split(' ');
+                        if (cpParts.Length != 4 || !int.TryParse(cpParts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var tid)) return;
+                        if (tid == p.Id || !players.TryGetValue(tid, out var target)) return;
+                        var pSt = p.Last;
+                        var tSt = target.Last;
+                        if (pSt == null || tSt == null || pSt.Map != game.Map || tSt.Map != game.Map) return;
+                        double dx = tSt.X - pSt.X, dy = tSt.Y - pSt.Y, dz = tSt.Z - pSt.Z;
+                        if (dx * dx + dy * dy + dz * dz > 260.0 * 260.0) return;
+                    }
                     Broadcast(Msg.World, $"{p.Id}\t{wp}", p);
                     QueueWorld(p.Id, wp);
                     RecordJournal(p.Id, wp);
@@ -580,6 +731,25 @@ namespace AlyxMP
                     if (long.TryParse(Text(body), out var sent))
                         p.PingMs = (int)Math.Max(0, (Stopwatch.GetTimestamp() - sent) * 1000 / Stopwatch.Frequency);
                     break;
+                case Msg.Voice:
+                    if (body.Length < VoiceEngine.HeaderSize || body.Length > VoiceEngine.MaxPacketBytes) return;
+                    if (Voice != null && Voice.Enabled)
+                    {
+                        Voice.PushRawTcpPacket(body, p.Id);
+                    }
+                    else
+                    {
+                        var fwd = new byte[body.Length];
+                        Buffer.BlockCopy(body, 0, fwd, 0, body.Length);
+                        fwd[0] = (byte)(p.Id & 0xFF);
+                        fwd[1] = (byte)((p.Id >> 8) & 0xFF);
+                        BroadcastRaw(Msg.Voice, fwd, p);
+                    }
+                    break;
+                case Msg.VoiceControl:
+                    if (Voice != null && Voice.LocalUdpPort > 0)
+                        conn.Send(Msg.VoiceControl, $"udpPort\t{Voice.LocalUdpPort}\t{p.VoiceUdpToken}");
+                    break;
             }
         }
 
@@ -589,6 +759,7 @@ namespace AlyxMP
             nonces.Remove(conn);
             if (!(conn.Tag is Player p) || !players.ContainsKey(p.Id)) return;
             players.Remove(p.Id);
+            Voice?.RemovePeer(p.Id);
             arrived.Remove(p.Id);
             handsOut.Remove(p.Id);
             stateOut.Remove(p.Id);
@@ -610,9 +781,11 @@ namespace AlyxMP
                 if (!taken.Contains(name + i)) return name + i;
         }
 
-        void Broadcast(Msg type, string text, Player except = null)
+        void Broadcast(Msg type, string text, Player except = null) =>
+            BroadcastRaw(type, Encoding.UTF8.GetBytes(text), except);
+
+        void BroadcastRaw(Msg type, byte[] bytes, Player except)
         {
-            var bytes = Encoding.UTF8.GetBytes(text);
             foreach (var p in players.Values)
                 if (p.Conn != null && p != except) p.Conn.Send(type, bytes);
         }
@@ -701,6 +874,8 @@ namespace AlyxMP
             }
             var sp = payload.IndexOf(' ');
             if (sp <= 0 || !JournalKinds.Contains(payload.Substring(0, sp))) return;
+            if (payload.StartsWith("hc ") && (payload.EndsWith(" heal_start") || payload.EndsWith(" heal_stop"))) return;
+            if (payload.StartsWith("cs ") && (payload.EndsWith(" busy") || payload.EndsWith(" idle"))) return;
             if (payload.StartsWith("pr ") || payload.StartsWith("ai "))
             {
                 // only where each object came to rest (how far each wheel / lever got) matters
@@ -777,8 +952,14 @@ namespace AlyxMP
 
         // ------------------------------------------------------------------ client: connection
 
-        void OnConnected(TcpClient c)
+        void OnConnected(TcpClient c, int gen)
         {
+            if (gen != joinGen || manualStop)
+            {
+                try { c.Close(); } catch (Exception) { }
+                return;
+            }
+            hostIp = (c.Client.RemoteEndPoint as IPEndPoint)?.Address;
             // only the host sends save files, so only this link takes them
             var conn = new Connection(c) { AcceptFiles = true };
             server = conn;
@@ -799,7 +980,13 @@ namespace AlyxMP
             server = null;
             Log?.Invoke("Disconnected from the host.");
             game.Send("amp_msg 6 Disconnected_from_the_host");
+            bool shouldReconnect = !manualStop && !string.IsNullOrEmpty(lastJoinAddress) && reconnectAttempts < 3;
+            var addr = lastJoinAddress;
+            var pw = joinPassword;
+            var nm = myName;
             DoStop();
+            if (shouldReconnect)
+                ScheduleReconnect(nm, addr, pw, joinGen);
         }
 
         void OnClientReceive(Msg type, byte[] body)
@@ -819,16 +1006,20 @@ namespace AlyxMP
                     break;
                 case Msg.Welcome:
                     if (MyId != 0 || !int.TryParse(text, out var myId) || myId < 2) return;
+                    reconnectAttempts = 0;
                     MyId = myId;
                     players[MyId] = new Player { Id = MyId, Name = myName, IsLocal = true };
                     welcomedAt = now;
                     joinSynced = false;
+                    Voice?.ConfigureSession(false, MyId);
+                    Voice?.StartUdp(0);
                     Status = "Connected";
                     Log?.Invoke("Joined the game.");
                     ApplyMpConfig();
                     Publish();
                     break;
                 case Msg.Reject:
+                    manualStop = true;
                     Log?.Invoke("The host refused the connection: " + text);
                     DoStop();
                     break;
@@ -843,6 +1034,7 @@ namespace AlyxMP
                 case Msg.PlayerLeft:
                     if (!int.TryParse(text, out id) || !players.TryGetValue(id, out var gone)) return;
                     players.Remove(id);
+                    Voice?.RemovePeer(id);
                     game.Send($"amp_rm {id}");
                     Note($"{gone.Name} left the game");
                     Publish();
@@ -863,6 +1055,7 @@ namespace AlyxMP
                     if (st == null) return;
                     sp.Last = st;
                     sp.LastStateAt = now;
+                    Voice?.UpdateRemotePose(sp.Id, st.Map, st.X, st.Y, st.Z);
                     ForwardState(sp, st, now);
                     break;
                 case Msg.Hands:
@@ -938,6 +1131,19 @@ namespace AlyxMP
                     if (tp.Length == 4 && Enumerable.Range(0, 4).All(i => double.TryParse(tp[i], System.Globalization.NumberStyles.Float,
                             System.Globalization.CultureInfo.InvariantCulture, out nums[i]) && Math.Abs(nums[i]) < 1e6))
                         game.Send($"amp_near {Clean.F(nums[0])} {Clean.F(nums[1])} {Clean.F(nums[2])} {Clean.F(nums[3])}");
+                    break;
+                case Msg.Voice:
+                    Voice?.PushRawTcpPacket(body);
+                    break;
+                case Msg.VoiceControl:
+                    var vc = text.Split('\t');
+                    if (vc.Length >= 2 && vc[0] == "udpPort" && int.TryParse(vc[1], out var uport))
+                    {
+                        uint token = 0;
+                        if (vc.Length >= 3) uint.TryParse(vc[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out token);
+                        if (uport > 0 && hostIp != null) Voice?.SetUdpPeer(new IPEndPoint(hostIp, uport), token);
+                        else Voice?.SetUdpPeer(null);
+                    }
                     break;
             }
         }
@@ -1019,6 +1225,7 @@ namespace AlyxMP
             if (!Active || me == null) return;
             me.Last = st;
             me.LastStateAt = DateTime.UtcNow;
+            Voice?.UpdateLocalPose(st.Map, st.X, st.Y, st.Z, st.Yaw);
             if (IsHost) Broadcast(Msg.State, $"{me.Id}\t{st.Wire()}");
             else server?.Send(Msg.State, st.Wire());
         }
@@ -1061,6 +1268,36 @@ namespace AlyxMP
             var host = HostPlayer;
             if (host == null || !host.InLevel(DateTime.UtcNow)) return;
             Task.Delay(2500).ContinueWith(_ => Post(() => RequestSync("died")));
+        }
+
+        void OnLocalCoopWipe()
+        {
+            if (!Active || !IsHost || wipeScheduled) return;
+            wipeScheduled = true;
+            const string msg = "All survivors are down - reloading last checkpoint...";
+            Note(msg);
+            Broadcast(Msg.Notice, msg);
+            Task.Delay(2200).ContinueWith(_ => Post(() =>
+            {
+                if (!wipeScheduled) return;
+                wipeScheduled = false;
+                if (Active && IsHost && game.InLevel) DoCheckpoint("Team wipe");
+            }));
+        }
+
+        void OnLocalCoopDead()
+        {
+            if (!Active || IsHost) return;
+            // Under L4D2 revive mode, if any teammate is still alive let them finish/reach checkpoint;
+            // otherwise OnLocalDied or /stuck recovers cleanly
+            var now = DateTime.UtcNow;
+            bool anyoneAlive = players.Values.Any(p => !p.IsLocal && p.Map == game.Map && p.InLevel(now));
+            if (anyoneAlive && (Prefs == null || Prefs.CoopRevive))
+            {
+                Note("You bled out - teammates can still continue or type /stuck to resync.");
+                return;
+            }
+            OnLocalDied();
         }
 
         /// <summary>
@@ -1270,20 +1507,23 @@ namespace AlyxMP
         {
             "/tp <player> to <player>  -  teleport anyone to anyone (\"me\" works as a name)",
             "/tp <player>  -  teleport yourself to them",
-            "/stuck  -  reload into the host's world, next to them",
+            "/unstuck  -  nudge out of stuck geometry (or /stuck to resync host world)",
+            "/toss <pistol|shotgun|smg|health|grenade>  -  toss shared ammo/item to teammates",
+            "/resync | /save | /panel  -  resync world, save co-op, or toggle VR panel",
             "/checkpoint  -  everyone back to the host's last checkpoint",
-            "/give <multitool|flashlight|pistol|shotgun|smg>  -  equip host (then sync world)",
+            "/give <multitool|flashlight|pistol|shotgun|smg> | /map <level> | /kick <player>  -  host tools",
         };
 
         /// <summary>Chat commands typed here (in the launcher or with Y in game).</summary>
         void RunCommand(string cmd)
         {
-            var verb = cmd.Split(' ')[0].ToLowerInvariant();
+            var parts = cmd.Split(' ');
+            var verb = parts[0].ToLowerInvariant();
+            var arg = parts.Length > 1 ? parts[1].ToLowerInvariant() : "";
             switch (verb)
             {
                 case "/stuck":
-                    // load the host's current world (where they are in the story) and stand next to them
-                    if (IsHost) Note("You're the host - everyone else follows your world. Use /checkpoint to restart from the last checkpoint.");
+                    if (IsHost) game.Send("amp_unstuck");
                     else
                     {
                         Note("Bringing you into the host's world...");
@@ -1291,11 +1531,27 @@ namespace AlyxMP
                         RequestSync("stuck");
                     }
                     break;
+                case "/unstuck":
+                    game.Send("amp_unstuck");
+                    break;
+                case "/resync":
+                    DoResync();
+                    break;
+                case "/save":
+                    DoSaveGame();
+                    break;
+                case "/panel":
+                    game.Send("amp_vrpanel " + (arg.Length > 0 ? arg : "toggle"));
+                    break;
+                case "/toss":
+                    game.Send("amp_toss " + (arg.Length > 0 ? arg : "pistol"));
+                    break;
                 case "/tp":
                 case "/checkpoint":
                 case "/give":
                 case "/multitool":
-                    // the host knows where everyone is and can move anyone
+                case "/map":
+                case "/kick":
                     if (IsHost) HostCommand(Me, cmd);
                     else server?.Send(Msg.Chat, cmd);
                     break;
@@ -1345,6 +1601,30 @@ namespace AlyxMP
                     }
                     else Reply(from, "Use /give <multitool|flashlight|pistol|shotgun|smg>.");
                     break;
+                case "/map":
+                    if (!from.IsLocal) { Reply(from, "Only the host can change chapters."); return; }
+                    var targetMap = Clean.Map(args.Trim().ToLowerInvariant());
+                    if (targetMap == null || targetMap == "startup")
+                    {
+                        Reply(from, "Use /map <mapname> (e.g. a2_pistol, a3_distillery, a5_vault).");
+                        return;
+                    }
+                    Note($"Changing map to {targetMap}...");
+                    Broadcast(Msg.Notice, $"Host is loading {targetMap}...");
+                    game.Send("amp_unload");
+                    game.Send("map " + targetMap);
+                    break;
+                case "/kick":
+                    if (!from.IsLocal) { Reply(from, "Only the host can kick players."); return; }
+                    var target = FindPlayer(from, args);
+                    if (target == null || target.IsLocal)
+                    {
+                        Reply(from, "Specify another connected player to kick.");
+                        return;
+                    }
+                    Note($"Kicked {target.Name.Replace('_', ' ')}.");
+                    if (target.Conn != null) Reject(target.Conn, "Kicked by host.");
+                    break;
                 default:
                     foreach (var line in CommandHelp) Reply(from, line);
                     break;
@@ -1359,6 +1639,7 @@ namespace AlyxMP
             var key = NameKey(name);
             if (key.Length == 0) return null;
             if (key == "me" || key == "myself") return asking;
+            if (key == "host" && HostPlayer != null) return HostPlayer;
             var exact = players.Values.FirstOrDefault(p => NameKey(p.Name) == key);
             if (exact != null) return exact;
             var starts = players.Values.Where(p => NameKey(p.Name).StartsWith(key)).ToList();
@@ -1634,7 +1915,7 @@ namespace AlyxMP
             ticker.Dispose();
             worldFlush.Dispose();
             var done = new ManualResetEventSlim();
-            Post(() => { DoStop(); done.Set(); });
+            Post(() => { manualStop = true; joinGen++; DoStop(); done.Set(); });
             done.Wait(2000);
             queue.CompleteAdding();
         }

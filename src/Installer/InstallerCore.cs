@@ -211,9 +211,11 @@ namespace AlyxMP
             // the other players' avatar: its model and animation graph
             DeleteDir(Path.Combine(GamePaths.Hlvr(hla), "models", "alyxmp"));
             try { File.Delete(Path.Combine(GamePaths.Hlvr(hla), "animgraphs", "alyxmp_avatar.vanmgrph_c")); } catch (Exception) { }
-            // the panel layout of the name tags drawn in the world
+            // the panel layouts of the name tags and in-VR panel drawn in the world
             try { File.Delete(Path.Combine(GamePaths.Hlvr(hla), "panorama", "layout", "alyxmp_nametag.vxml_c")); } catch (Exception) { }
             try { File.Delete(Path.Combine(GamePaths.Hlvr(hla), "panorama", "styles", "alyxmp_nametag.vcss_c")); } catch (Exception) { }
+            try { File.Delete(Path.Combine(GamePaths.Hlvr(hla), "panorama", "layout", "alyxmp_panel.vxml_c")); } catch (Exception) { }
+            try { File.Delete(Path.Combine(GamePaths.Hlvr(hla), "panorama", "styles", "alyxmp_panel.vcss_c")); } catch (Exception) { }
             ModFiles.RemoveHook(hla);
             ModFiles.RemoveNoVRUseHook(hla);
             ModFiles.RemoveHud(hla);

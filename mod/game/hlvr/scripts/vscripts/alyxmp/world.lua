@@ -285,6 +285,22 @@ end
 
 local function refOf(e) return infoOf(e).ref end
 
+function W.StampExternal(e, ref)
+    if not (e and IsValidEntity(e) and ref) then return end
+    local h = hash(e:GetClassname() .. "|" .. (e:GetModelName() or ""))
+    local pos = e:GetOrigin()
+    e:Attribute_SetIntValue("amp_h", h)
+    e:Attribute_SetFloatValue("amp_x", pos.x)
+    e:Attribute_SetFloatValue("amp_y", pos.y)
+    e:Attribute_SetFloatValue("amp_z", pos.z)
+    local i = { h = h, n = 0, pos = pos, ref = ref }
+    W.info[e] = i
+    W.infoIdx[e:GetEntityIndex()] = i
+    W.refCache[ref] = e
+    W.byHash[h] = W.byHash[h] or {}
+    table.insert(W.byHash[h], e)
+end
+
 -- An enemy a spawner (npc_maker, npc_template_maker) just made is named after which of the spawner's
 -- it is: every game runs the same spawners in the same order, so the n-th of its kind from one spawner is
 -- the same enemy everywhere, however close together they appear or wherever they wander. Its stamp is
@@ -751,6 +767,7 @@ local IO_HOOKS = {
     hlvr_weapon_crowbar = { "OnPlayerPickup", "OnGlovePulled", "OnCrowbarAcquired" },
     hlvr_weapon_energygun = { "OnPlayerPickup", "OnGlovePulled" },
     info_hlvr_holo_hacking_plug = { "OnHackSuccess", "OnPuzzleSuccess", "OnPuzzleCompleted", "OnHackSuccessAnimationComplete" },
+    prop_hlvr_crafting_station = { "OnPlayerNear" },
     info_hlvr_toner_path = { "OnPowerOn", "OnPowerOff" },
     item_combine_console = { "OnOpened", "OnTankAdded", "OnBatteryPlaced", "OnPuzzleSolved", "OnCompleted", "OnRackMissingTankOpen" },
     item_combine_tank_locker = withCompletions({}),
@@ -1046,8 +1063,14 @@ local function applyAnim(e, st, v, pos)
     DoEntFireByInstanceHandle(e, "SetCompletionValue", string.format("%.4f", v), 0, nil, nil)
     -- SetCompletionValue fires nothing; whatever follows the wheel (a winch, a gate) listens to Position
     if pos then
-        if e:GetName() == "" then e:SetEntityName("amp_ai_" .. e:GetEntityIndex()) end
-        SendToConsole("ent_fire_output " .. e:GetName() .. " Position " .. string.format("%.4f", pos))
+        local ok = false
+        if e.FireOutput then
+            ok = pcall(e.FireOutput, e, "Position", Entities:GetLocalPlayer(), e, pos, 0)
+        end
+        if not ok and Convars and Convars.GetBool and Convars:GetBool("sv_cheats") then
+            if e:GetName() == "" then e:SetEntityName("amp_ai_" .. e:GetEntityIndex()) end
+            SendToConsole("ent_fire_output " .. e:GetName() .. " Position " .. string.format("%.4f", pos))
+        end
     end
 end
 
@@ -1848,7 +1871,22 @@ local function scheduleRagdollSync(ref, rag, ragIdx)
     A.core:SetThink(emit, "amp_rg2_" .. id, 0.9)
 end
 
-local function onKilled(ref, near)
+local BOSS_NAMES = {
+    npc_combine_heavy = "Combine Suppressor",
+    npc_antlionguard = "Antlion Guard",
+    npc_strider = "Strider",
+    npc_zombie_blind = "Jeff",
+}
+
+local function notifyEliteKill(from, e)
+    local cls = e and IsValidEntity(e) and e:GetClassname()
+    local label = cls and BOSS_NAMES[cls]
+    if not label then return end
+    local who = (from == myId() and A.cfg.me) and A.cfg.me or (A.SenderName and A.SenderName(from)) or ("Player " .. tostring(from))
+    if A.Feed then A.Feed(who .. " took down " .. label .. "!", true) end
+end
+
+local function onKilled(ref, near, from)
     local e = npcByRef(ref, near)
     if not e then return end
     W.suppressKill[e] = true
@@ -1859,6 +1897,7 @@ local function onKilled(ref, near)
         e:Kill()
         return
     end
+    if from then notifyEliteKill(from, e) end
     local killRef = W.npcClaim[e] or refOf(e)
     W.lastKilledNpcRef[e] = killRef
     local rag = W.npcRagdoll[e]
@@ -1890,6 +1929,7 @@ function W.Start()
     W.resinExpected = 0
     stampAll()
     hookAll()
+    if A.Stations and A.Stations.HookMap then A.Stations.HookMap() end
     refreshNpcList()
     local props = {}
     for class in pairs(PROP_CLASSES) do
@@ -1998,9 +2038,21 @@ function W.Receive(from, kind, a)
             if p then scanItems(Time(), p) end
             local cur = p and localResin(p)
             if cur and (W.lastResin == nil or W.resinExpected == 0) then W.lastResin = cur end
-            W.resinExpected = W.resinExpected + amt
-            local cmd = string.format("hlvr_addresources 0 0 0 %d", amt)
-            if SendToServerConsole then SendToServerConsole(cmd) else SendToConsole(cmd) end
+            if cur ~= nil then
+                local base = math.max(cur, (W.lastResin or cur) + W.resinExpected)
+                local eq = SpawnEntityFromTableSynchronous("info_hlvr_equip_player", {
+                    set_resin = tostring(math.floor(base + amt)),
+                })
+                if eq and IsValidEntity(eq) then
+                    W.resinExpected = W.resinExpected + amt
+                    DoEntFireByInstanceHandle(eq, "EquipNow", "", 0, nil, nil)
+                    DoEntFireByInstanceHandle(eq, "Kill", "", 0.2, nil, nil)
+                end
+            elseif Convars and Convars.GetBool and Convars:GetBool("sv_cheats") then
+                W.resinExpected = W.resinExpected + amt
+                local cmd = string.format("hlvr_addresources 0 0 0 %d", amt)
+                if SendToServerConsole then SendToServerConsole(cmd) else SendToConsole(cmd) end
+            end
         end
         return
     end
@@ -2015,6 +2067,18 @@ function W.Receive(from, kind, a)
     if kind == "pn" then
         local x, y, z, tag = n(1), n(2), n(3), a[4] or "pin"
         if x and y and z and A.ShowPin then A.ShowPin(from, Vector(x, y, z), tag) end
+        return
+    end
+    if (kind == "hc" or kind == "cs") and A.Stations and A.Stations.Receive then
+        A.Stations.Receive(from, kind, a, resolve, W.journal)
+        return
+    end
+    if kind == "hl" and A.Assist and A.Assist.Receive then
+        if not W.journal then A.Assist.Receive(from, kind, a) end
+        return
+    end
+    if (kind == "cp" or kind == "sp") and A.Coop and A.Coop.Receive then
+        if not W.journal then A.Coop.Receive(from, kind, a) end
         return
     end
     local ref = a[1]
@@ -2044,7 +2108,7 @@ function W.Receive(from, kind, a)
             DoEntFireByInstanceHandle(e, "Break", "", 0, nil, nil)
         end
     elseif kind == "kd" then
-        onKilled(ref, n(4) and Vector(n(2), n(3), n(4)) or nil)
+        onKilled(ref, n(4) and Vector(n(2), n(3), n(4)) or nil, from)
     elseif kind == "tg" then
         onTrigger(ref)
     elseif kind == "io" then
@@ -2115,6 +2179,7 @@ function W.OnKilled(idx)
     end
     local ref = W.npcClaim[e] or refOf(e)
     W.lastKilledNpcRef[e] = ref
+    notifyEliteKill(myId(), e)
     local o = e:GetOrigin()
     send("kd", ref, f1(o.x), f1(o.y), f1(o.z))
     local rag = W.npcRagdoll[e]

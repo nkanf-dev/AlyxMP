@@ -15,8 +15,8 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.0.1"
-A.PROTO = 5
+A.VERSION = "1.1.0"
+A.PROTO = 6
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
 local RIG_MODEL = "models/alyxmp/avatar.vmdl"
@@ -59,8 +59,13 @@ local VR = {
     PIN_COLORS = { "80 220 255", "255 190 60", "120 255 140", "255 110 180" },
     PIN_LABELS = {
         enemy = "[!] ENEMY",
-        item = "[+] ITEM",
+        resin = "[+] RESIN",
+        ammo = "[+] AMMO",
+        health = "[+] HEALTH",
+        weapon = "[+] WEAPON",
         door = "[*] OBJ",
+        help = "[!] HELP",
+        item = "[+] ITEM",
         pin = "[PIN]",
     },
 }
@@ -160,9 +165,26 @@ local function lerpAngle(a, b, f) return a + angleDiff(b, a) * f end
 
 local function bit(flags, n) return math.floor(flags / n) % 2 == 1 end
 
-local function killEnt(e) if e and IsValidEntity(e) then e:Kill() end end
+local function killEnt(e)
+    if not (e and IsValidEntity(e)) then return end
+    if e.GetMoveParent and e:GetMoveParent() ~= nil and e.SetParent then
+        pcall(e.SetParent, e, nil, "")
+    end
+    pcall(e.Kill, e)
+end
 
 local function vecStr(v) return fmt(v.x) .. " " .. fmt(v.y) .. " " .. fmt(v.z) end
+
+function A.SafeKill(e) killEnt(e) end
+function A.VecStr(v) return vecStr(v) end
+function A.EscHtml(s)
+    return (tostring(s or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+function A.SenderName(from)
+    local pp = A.puppets and A.puppets[from]
+    if pp and pp.name and pp.name ~= "" then return displayName(pp.name) end
+    return "Player " .. tostring(from or "?")
+end
 
 local function weaponFromName(s)
     s = string.lower(s or "")
@@ -522,8 +544,8 @@ local function destroyPuppetEnts(pp)
     pp.tag, pp.tagAnchor, pp.tagMsg, pp.tagScale, pp.tagHidden, pp.tagCheck = nil, nil, nil, nil, nil, nil
     killEnt(pp.target)
     pp.target = nil
-    killEnt(pp.weaponEnt)
     for _, part in ipairs(pp.weaponParts or {}) do killEnt(part) end
+    killEnt(pp.weaponEnt)
     pp.weaponParts, pp.weaponParent, pp.weaponUpFlags, pp.weaponVrModel = nil, nil, nil, nil
     VR.clearOffEnt(pp)
     VR.clearBeam(pp, "laserBeam")
@@ -535,12 +557,11 @@ local function destroyPuppetEnts(pp)
     killEnt(pp.head)
     pp.lhand, pp.rhand, pp.head = nil, nil, nil
     pp.lRenderPos, pp.lRenderAng, pp.rRenderPos, pp.rRenderAng = nil, nil, nil, nil
-    pp.alyxAlpha, pp.hflags, pp.vrLaser, pp.offItem, pp.upFlags, pp.noLookTarget = nil, nil, nil, nil, nil, nil
+    pp.alyxAlpha, pp.hflags, pp.vrLaser, pp.offItem, pp.upFlags, pp.lhandAlpha, pp.rhandAlpha = nil, nil, nil, nil, nil, nil, nil
     killEnt(pp.alyx)
-    killEnt(pp.alyxB)
     if type(pp.rig) == "table" then killEnt(pp.rig) end
     if pp.rigs then for _, r in pairs(pp.rigs) do killEnt(r) end end  -- from older versions of this file
-    pp.weaponEnt, pp.alyx, pp.alyxB, pp.rigs, pp.rig, pp.seq = nil, nil, nil, nil, nil, nil
+    pp.weaponEnt, pp.alyx, pp.rigs, pp.rig, pp.seq = nil, nil, nil, nil, nil
     pp.weaponCode, pp.placed, pp.phase, pp.gp, pp.heldCode = nil, nil, nil, nil, nil
 end
 
@@ -548,6 +569,10 @@ if A.puppets then
     for _, pp in pairs(A.puppets) do destroyPuppetEnts(pp) end
 end
 VR.clearPins()
+if A.VRPanel and A.VRPanel.Destroy then pcall(A.VRPanel.Destroy) end
+if A.Stations and A.Stations.Reset then pcall(A.Stations.Reset) end
+if A.Assist and A.Assist.Reset then pcall(A.Assist.Reset) end
+if A.Coop and A.Coop.Reset then pcall(A.Coop.Reset) end
 for _, id in ipairs(A.listeners or {}) do StopListeningToGameEvent(id) end
 
 A.puppets = {}
@@ -566,7 +591,6 @@ A.feedDirty = true
 A.hint = nil
 A.nextHint = 0
 A.nextHintRefresh = 0
-A.suppressKill = {}
 A.ready = false
 A.transitioning = false
 A.levelChangeStarted = false
@@ -600,6 +624,10 @@ local function shown(key) return A.cfg[key] ~= "0" end
 -- different thing (the render system's debug views) and stays off
 function A.HideOverlays()
     A.unloading = true
+    if A.VRPanel and A.VRPanel.Close then pcall(A.VRPanel.Close, true) end
+    if A.Stations and A.Stations.Reset then pcall(A.Stations.Reset) end
+    if A.Assist and A.Assist.Reset then pcall(A.Assist.Reset) end
+    if A.Coop and A.Coop.Reset then pcall(A.Coop.Reset) end
     for _, pp in pairs(A.puppets or {}) do
         VR.clearBeam(pp, "laserBeam")
         VR.clearBeam(pp, "tetherBeam0")
@@ -615,19 +643,25 @@ A.isVR = IS_VR
 
 DoIncludeScript("alyxmp/world.lua", nil)
 DoIncludeScript("alyxmp/zones.lua", nil)
+DoIncludeScript("alyxmp/vrpanel.lua", nil)
+DoIncludeScript("alyxmp/stations.lua", nil)
+DoIncludeScript("alyxmp/assist.lua", nil)
+DoIncludeScript("alyxmp/coop.lua", nil)
 
 ---------------------------------------------------------------------------------------------------
 -- HUD: the engine's screen-text overlay, set in Half-Life: Alyx's own UI typeface (Raju, from its
 -- Panorama fonts) and kept as quiet as the game's own menus: white type, small caps labels, no boxes
 
-local FEED_LINES = 6
-local FEED_TIME = 12
-local FONT = "Raju"
-local CHAR_W = 0.37           -- Raju's average advance, in font sizes (for centring); bold runs wider
-local CHAR_W_BOLD = 0.39
-local WHITE = { 255, 255, 255 }
-local DIM = { 200, 204, 208 }
-local ACCENT = { 255, 199, 92 }
+local HUD = {
+    FEED_LINES  = 6,
+    FEED_TIME   = 12,
+    FONT        = "Raju",
+    CHAR_W      = 0.37,           -- Raju's average advance, in font sizes (for centring); bold runs wider
+    CHAR_W_BOLD = 0.39,
+    WHITE       = { 255, 255, 255 },
+    DIM         = { 200, 204, 208 },
+    ACCENT      = { 255, 199, 92 },
+}
 
 -- the launcher tells us the game window's size (amp_cfg sw / sh); the overlay works in pixels
 local function screenSize()
@@ -642,11 +676,11 @@ end
 
 local function screenText(x, y, text, size, bold, c, alpha, dur)
     DebugScreenTextPretty(math.floor(x + 0.5), math.floor(y + 0.5), 0, text, c[1], c[2], c[3], alpha or 255, dur,
-        A.cfg.font or FONT, size, bold)
+        A.cfg.font or HUD.FONT, size, bold)
 end
 
 local function textWidth(text, size, bold)
-    return #text * size * (tonumber(A.cfg.charw or "") or (bold and CHAR_W_BOLD or CHAR_W))
+    return #text * size * (tonumber(A.cfg.charw or "") or (bold and HUD.CHAR_W_BOLD or HUD.CHAR_W))
 end
 
 local function centerText(y, text, size, bold, c, alpha, dur)
@@ -675,14 +709,14 @@ end
 --- A line in the chat feed on the left of the screen.
 function A.Feed(text, note)
     table.insert(A.feed, { text = text, t = Time(), note = note })
-    while #A.feed > FEED_LINES do table.remove(A.feed, 1) end
+    while #A.feed > HUD.FEED_LINES do table.remove(A.feed, 1) end
 end
 
 function A.Note(text) A.Feed(text, true) end
 
 local function drawFeed(now, dur)
     local keep = {}
-    for _, f in ipairs(A.feed) do if now - f.t < FEED_TIME then table.insert(keep, f) end end
+    for _, f in ipairs(A.feed) do if now - f.t < HUD.FEED_TIME then table.insert(keep, f) end end
     A.feed = keep
     if not shown("feed") then return end
     local _, h = screenSize()
@@ -690,8 +724,8 @@ local function drawFeed(now, dur)
     local y = h * 0.74 - #keep * step
     for _, f in ipairs(keep) do
         -- fade out over the last two seconds
-        local alpha = math.floor(255 * math.min(1, (FEED_TIME - (now - f.t)) / 2))
-        screenText(px(32), y, f.text, size, false, f.note and ACCENT or WHITE, alpha, dur)
+        local alpha = math.floor(255 * math.min(1, (HUD.FEED_TIME - (now - f.t)) / 2))
+        screenText(px(32), y, f.text, size, false, f.note and HUD.ACCENT or HUD.WHITE, alpha, dur)
         y = y + step
     end
 end
@@ -700,25 +734,25 @@ local function drawRoster(p, dur)
     local x, y = px(32), px(30)
     local count = 1
     for _ in pairs(A.puppets) do count = count + 1 end
-    screenText(x, y, "PLAYERS  " .. count, px(15), true, DIM, 210, dur)
+    screenText(x, y, "PLAYERS  " .. count, px(15), true, HUD.DIM, 210, dur)
     -- (alone there's no chat; IS_VR has neither)
     local keys = mpActive() and "Y  CHAT      ESC  SETTINGS      /HELP" or "ESC  SETTINGS"
-    if not IS_VR then screenText(x + px(110), y, keys, px(15), false, DIM, 150, dur) end
+    if not IS_VR then screenText(x + px(110), y, keys, px(15), false, HUD.DIM, 150, dur) end
     y = y + px(26)
     -- you, then the others
     if A.cfg.me then
-        screenText(x, y, displayName(A.cfg.me), px(21), false, ACCENT, 235, dur)
+        screenText(x, y, displayName(A.cfg.me), px(21), false, HUD.ACCENT, 235, dur)
         y = y + px(27)
     end
     for _, pp in pairs(A.puppets) do
-        screenText(x, y, displayName(pp.name), px(21), false, WHITE, 235, dur)
+        screenText(x, y, displayName(pp.name), px(21), false, HUD.WHITE, 235, dur)
         local info
         if pp.map and pp.map ~= A.map then
             info = pp.map
         elseif pp.renderPos and p then
             info = string.format("%d m", math.floor((pp.renderPos - p:GetOrigin()):Length() / 39.37 + 0.5))
         end
-        if info then screenText(x + px(200), y + px(3), info, px(17), false, DIM, 190, dur) end
+        if info then screenText(x + px(200), y + px(3), info, px(17), false, HUD.DIM, 190, dur) end
         y = y + px(27)
     end
 end
@@ -738,8 +772,8 @@ local function drawHud(now, p)
             if st.waiting ~= "" then sub = sub .. "   \194\183   waiting for " .. displayName(st.waiting) end
         end
         local _, h = screenSize()
-        centerText(h * 0.15, title, px(30), true, WHITE, 245, dur)
-        centerText(h * 0.15 + px(40), sub, px(21), false, DIM, 220, dur)
+        centerText(h * 0.15, title, px(30), true, HUD.WHITE, 245, dur)
+        centerText(h * 0.15 + px(40), sub, px(21), false, HUD.DIM, 220, dur)
     end
 end
 
@@ -848,7 +882,7 @@ local function buildPuppet(pp, pos)
     pp.alyx:FollowEntity(pp.rig, true)
     pp.gp, pp.heldCode, pp.armed, pp.aim, pp.crouchW, pp.reloadW, pp.gait, pp.dir = {}, 0, 0, 0, 0, 0, 0, { 1, 0 }
     pp.gst, pp.gt0, pp.oneCode, pp.gunSent = G.OFF, Time(), 0, nil
-    pp.alyxAlpha, pp.weaponParent, pp.noLookTarget = 255, nil, nil
+    pp.alyxAlpha, pp.weaponParent = 255, nil
 end
 
 local function puppetValid(pp)
@@ -976,8 +1010,8 @@ function GUNS.hold(pp, code, vrHand, upFlags)
     local ent = pp.weaponEnt
     if ent and (not IsValidEntity(ent) or pp.weaponCode ~= code
         or (pp.weaponUpFlags or 0) ~= upFlags or (pp.weaponVrModel == true) ~= useVrModel) then
-        killEnt(ent)
         for _, part in ipairs(pp.weaponParts or {}) do killEnt(part) end
+        killEnt(ent)
         pp.weaponEnt, pp.weaponCode, pp.weaponParts, pp.weaponParent = nil, nil, nil, nil
         pp.weaponUpFlags, pp.weaponVrModel = nil, nil
     end
@@ -1123,10 +1157,20 @@ end
 
 -- How far down she is goes by the player's eye height (VR players' is matched to NoVR's, see vrEyeHeight):
 -- a VR player's half crouch is half of hers. A VR player's head over standing height (a real jump) lifts her.
-local CROUCH_FROM = 60      -- she starts to crouch below this eye height...
-local CROUCH_FULL = 44      -- ...and is all the way down at this one (NoVR's crouch goes lower still)
-local JUMP_FROM = 66        -- the eye height above which she leaves the ground
-local JUMP_MAX = 30
+local TAG_CFG = {
+    CROUCH_FROM    = 60,     -- she starts to crouch below this eye height...
+    CROUCH_FULL    = 44,     -- ...and is all the way down at this one (NoVR's crouch goes lower still)
+    JUMP_FROM      = 66,     -- the eye height above which she leaves the ground
+    JUMP_MAX       = 30,
+    TARGET_CLEAR   = 64,     -- closer than this (sideways) and the target gets out of the way...
+    TARGET_BACK    = 88,     -- ...and it comes back down once we're this far again
+    TARGET_LIFT    = 150,    -- above the avatar's feet: over any standing (or jumping) player's head
+    TAG_LAYOUT     = "file://{resources}/layout/alyxmp_nametag.xml",
+    TAG_NEAR       = 100,    -- at this distance the tag has its own size; it scales with distance to keep its
+    TAG_MIN        = 0.55,   -- apparent size (down to this much, for someone right next to you)
+    TAG_LIFT       = 3,      -- the tag's middle this far over the head (at its own size)
+    TAG_WALL_CHECK = 0.2,    -- how often we look for a wall between us and the tag
+}
 
 -- Movement: every gait plays in the direction she moves (relative to where she faces), as fast as she moves.
 local function updateMovement(pp, dt, yaw, crouch)
@@ -1187,22 +1231,18 @@ local FLASHLIGHT_KV = {
 -- player-sized traces, though, and NoVR's unstuck check would take a player standing against the avatar
 -- for stuck and teleport them away (often through a wall). So while we're close to the avatar, its target
 -- floats well above our heads; enemies near both of us go for us anyway.
-local TARGET_CLEAR = 64     -- closer than this (sideways) and the target gets out of the way...
-local TARGET_BACK = 88      -- ...and it comes back down once we're this far again
-local TARGET_LIFT = 150     -- above the avatar's feet: over any standing (or jumping) player's head
-
 local function updateTarget(pp, pos, eyeh, p)
     if p then
         local d = p:GetOrigin() - pos
         local side = math.sqrt(d.x * d.x + d.y * d.y)
-        pp.targetLifted = math.abs(d.z) < 120 and side < (pp.targetLifted and TARGET_BACK or TARGET_CLEAR)
+        pp.targetLifted = math.abs(d.z) < 120 and side < (pp.targetLifted and TAG_CFG.TARGET_BACK or TAG_CFG.TARGET_CLEAR)
     end
-    local at = pos + Vector(0, 0, pp.targetLifted and TARGET_LIFT or math.max(eyeh, 30) * 0.7)
+    local at = pos + Vector(0, 0, pp.targetLifted and TAG_CFG.TARGET_LIFT or math.max(eyeh, 30) * 0.7)
     if not (pp.target and IsValidEntity(pp.target)) then
         -- it has to be damageable, or no enemy counts it as one (so it gets a lot of health instead)
         pp.target = SpawnEntityFromTableSynchronous("npc_bullseye", {
             targetname = TARGET_NAME .. "_" .. pp.id, origin = vecStr(at), health = 999999, minangle = "360",
-            spawnflags = 65536,
+            spawnflags = "65536",
         })
         -- the host learns who each enemy is after from what it hits (world.lua)
         if pp.target then pp.target:RedirectOutput("OnDamaged", "AMP_AvatarHit", pp.target) end
@@ -1216,21 +1256,21 @@ end
 -- distance so it stays readable, and draws through walls - dimmer while one is in the way.
 -- A world panel doesn't follow being moved itself, only its parent: it hangs off an anchor we move, turn
 -- (around the vertical, the panel is stood up at spawn) and scale.
-local TAG_LAYOUT = "file://{resources}/layout/alyxmp_nametag.xml"
-local TAG_NEAR = 100        -- at this distance the tag has its own size; it scales with distance to keep its
-local TAG_MIN = 0.55        -- apparent size (down to this much, for someone right next to you)
-local TAG_LIFT = 3          -- the tag's middle this far over the head (at its own size)
-local TAG_WALL_CHECK = 0.2  -- how often we look for a wall between us and the tag
-
-local function tagText(name, dist)
-    local label = (name:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
-    if dist <= 15 then return label end
-    return string.format("%s<br><span class='Dist'>%d m</span>", label, math.floor(dist + 0.5))
+local function tagText(pp, dist)
+    local label = A.EscHtml(displayName(pp.name))
+    local prefix = ""
+    if pp.coopState == "down" or (A.Coop and A.Coop.IsRemoteDown and A.Coop.IsRemoteDown(pp.id)) then
+        prefix = "<font color='#ff5544'>[DOWN]</font> "
+    elseif pp.talking and (not pp.talkUntil or Time() <= pp.talkUntil) then
+        prefix = "<font color='#6ee79c'>[MIC]</font> "
+    end
+    if dist <= 15 then return prefix .. label end
+    return string.format("%s%s<br><span class='Dist'>%d m</span>", prefix, label, math.floor(dist + 0.5))
 end
 
 local function worldTag(pp, head, dist, p)
     local eye = p:EyePosition()
-    local msg = tagText(displayName(pp.name), dist)
+    local msg = tagText(pp, dist)
     if not (pp.tag and IsValidEntity(pp.tag) and pp.tagAnchor and IsValidEntity(pp.tagAnchor)) then
         killEnt(pp.tag)
         killEnt(pp.tagAnchor)
@@ -1239,7 +1279,7 @@ local function worldTag(pp, head, dist, p)
         pp.tagAnchor = SpawnEntityFromTableSynchronous("info_target", { targetname = PROP_NAME, origin = vecStr(head) })
         -- (world panels lie flat; the roll stands it up, facing us)
         pp.tag = SpawnEntityFromTableSynchronous("point_clientui_world_text_panel", {
-            targetname = PROP_NAME, message = msg, dialog_layout_name = TAG_LAYOUT, width = "40", height = "12",
+            targetname = PROP_NAME, message = msg, dialog_layout_name = TAG_CFG.TAG_LAYOUT, width = "40", height = "12",
             panel_dpi = "32", horizontal_align = "1", vertical_align = "1", ignore_depth = "1", lit = "0",
             ignore_input = "1", exclude_from_save_games = "1", origin = vecStr(head),
             angles = string.format("0 %.1f 90", pp.tagYaw - 90),
@@ -1251,18 +1291,18 @@ local function worldTag(pp, head, dist, p)
         pp.tagMsg = msg
         DoEntFireByInstanceHandle(pp.tag, "SetMessage", msg, 0, nil, nil)
     end
-    local scale = math.max(TAG_MIN, (head - eye):Length() / TAG_NEAR)
+    local scale = math.max(TAG_CFG.TAG_MIN, (head - eye):Length() / TAG_CFG.TAG_NEAR)
     if math.abs(scale - pp.tagScale) > 0.02 * scale then
         pp.tagScale = scale
         pp.tagAnchor:SetAbsScale(scale)
     end
-    local at = head + Vector(0, 0, TAG_LIFT * pp.tagScale)
+    local at = head + Vector(0, 0, TAG_CFG.TAG_LIFT * pp.tagScale)
     local d = at - eye
     pp.tagAnchor:SetAbsOrigin(at)
     pp.tagAnchor:SetAngles(0, math.deg(atan2(d.y, d.x)) - pp.tagYaw, 0)
     local now = Time()
     if now >= (pp.tagCheck or 0) then
-        pp.tagCheck = now + TAG_WALL_CHECK
+        pp.tagCheck = now + TAG_CFG.TAG_WALL_CHECK
         local tr = { startpos = eye, endpos = at, ignore = p }
         TraceLine(tr)
         local hidden = tr.hit == true and tr.fraction < 0.98
@@ -1284,6 +1324,11 @@ local function drawTag(pp, pos, eyeh, p)
         return
     end
     local label = displayName(pp.name)
+    if A.Coop and A.Coop.IsRemoteDown and A.Coop.IsRemoteDown(pp.id) then
+        label = "[DOWN] " .. label
+    elseif pp.talking and (not pp.talkUntil or Time() <= pp.talkUntil) then
+        label = "[MIC] " .. label
+    end
     local head = pos + Vector(0, 0, math.max(eyeh, 30) + 14)
     local dist = (pos - p:GetOrigin()):Length() / 39.37
     if IS_VR or A.cfg.worldtags == "1" then
@@ -1296,10 +1341,10 @@ local function drawTag(pp, pos, eyeh, p)
     if not x then return end
     local size = px(20)
     local alpha = dist > 25 and 170 or 235
-    screenText(x - textWidth(label, size) / 2, y - size, label, size, false, WHITE, alpha, 0)
+    screenText(x - textWidth(label, size) / 2, y - size, label, size, false, HUD.WHITE, alpha, 0)
     if dist > 15 then
         local d = string.format("%d m", math.floor(dist + 0.5))
-        screenText(x - textWidth(d, px(16)) / 2, y + px(4), d, px(16), false, DIM, alpha - 30, 0)
+        screenText(x - textWidth(d, px(16)) / 2, y + px(4), d, px(16), false, HUD.DIM, alpha - 30, 0)
     end
 end
 
@@ -1318,19 +1363,12 @@ end
 
 function VR.pinText(tag, sender, dist)
     local prefix = VR.PIN_LABELS[tag] or VR.PIN_LABELS.pin
-    local clean = (tostring(sender or "?"):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+    local clean = A.EscHtml(sender or "?")
     return string.format("%s %s<br><span class='Dist'>%d m</span>", prefix, clean, math.floor((dist or 0) + 0.5))
 end
 
 function VR.classifyPinHit(ent)
-    if not (ent and IsValidEntity(ent)) then return "pin" end
-    local cls = ent.GetClassname and ent:GetClassname() or ""
-    if (ent.IsNPC and ent:IsNPC()) or cls:sub(1, 4) == "npc_" then return "enemy" end
-    if cls:sub(1, 5) == "item_" then return "item" end
-    local low = string.lower(cls)
-    if low:find("door", 1, true) or low:find("button", 1, true) or low:find("console", 1, true) then
-        return "door"
-    end
+    if A.Assist and A.Assist.ClassifyPin then return A.Assist.ClassifyPin(ent) end
     return "pin"
 end
 
@@ -1354,7 +1392,7 @@ function A.ShowPin(from, pos, tag)
         targetname = PROP_NAME, origin = vecStr(anchorPos),
     })
     local panel = SpawnEntityFromTableSynchronous("point_clientui_world_text_panel", {
-        targetname = PROP_NAME, message = msg, dialog_layout_name = TAG_LAYOUT, width = "52", height = "12",
+        targetname = PROP_NAME, message = msg, dialog_layout_name = TAG_CFG.TAG_LAYOUT, width = "52", height = "12",
         panel_dpi = "32", horizontal_align = "1", vertical_align = "1", ignore_depth = "1", lit = "0",
         ignore_input = "1", exclude_from_save_games = "1", origin = vecStr(anchorPos),
         angles = string.format("0 %.1f 90", yaw - 90),
@@ -1365,7 +1403,7 @@ function A.ShowPin(from, pos, tag)
         return
     end
     panel:SetParent(anchor, "")
-    local scale = math.max(TAG_MIN, (anchorPos - eye):Length() / TAG_NEAR)
+    local scale = math.max(TAG_CFG.TAG_MIN, (anchorPos - eye):Length() / TAG_CFG.TAG_NEAR)
     anchor:SetAbsScale(scale)
     local color = VR.PIN_COLORS[(math.abs(math.floor(from)) % #VR.PIN_COLORS) + 1]
     local now = Time()
@@ -1406,7 +1444,7 @@ function VR.updatePins(now, p)
                 DoEntFireByInstanceHandle(pin.panel, "SetMessage", msg, 0, nil, nil)
             end
             local head = pin.anchorPos
-            local scale = math.max(TAG_MIN, (head - eye):Length() / TAG_NEAR)
+            local scale = math.max(TAG_CFG.TAG_MIN, (head - eye):Length() / TAG_CFG.TAG_NEAR)
             if math.abs(scale - pin.scale) > 0.02 * scale then
                 pin.scale = scale
                 pin.anchor:SetAbsScale(scale)
@@ -1415,7 +1453,7 @@ function VR.updatePins(now, p)
             pin.anchor:SetAbsOrigin(head)
             pin.anchor:SetAngles(0, math.deg(atan2(d.y, d.x)) - pin.yaw, 0)
             if now >= (pin.wallCheck or 0) then
-                pin.wallCheck = now + TAG_WALL_CHECK
+                pin.wallCheck = now + TAG_CFG.TAG_WALL_CHECK
                 local tr = { startpos = eye, endpos = head, ignore = p }
                 TraceLine(tr)
                 local hidden = tr.hit == true and tr.fraction < 0.98
@@ -1467,7 +1505,8 @@ end
 
 function VR.checkPin(now, p)
     if not IS_VR or not mpActive() or A.unloading or A.transitioning
-        or not (p and IsValidEntity(p)) or p:GetHealth() <= 0 then
+        or not (p and IsValidEntity(p)) or p:GetHealth() <= 0
+        or (A.VRPanel and A.VRPanel.IsOpen and A.VRPanel.IsOpen()) then
         VR.pinPrevX = false
         return
     end
@@ -1602,6 +1641,7 @@ function VR.clearHandEnt(pp, field, posField, angField)
         end
         killEnt(ent)
         pp[field] = nil
+        pp[field .. "Alpha"] = nil
     end
     pp[posField], pp[angField] = nil, nil
 end
@@ -1613,7 +1653,11 @@ function VR.clearVisuals(pp)
     VR.clearBeam(pp, "laserBeam")
     killEnt(pp.head)
     pp.head = nil
-    pp.hflags, pp.vrLaser, pp.offItem, pp.upFlags = nil, nil, nil, nil
+    pp.hflags, pp.vrLaser, pp.offItem, pp.upFlags, pp.lhandAlpha, pp.rhandAlpha = nil, nil, nil, nil, nil, nil
+    if pp.rig and IsValidEntity(pp.rig) then
+        setParam(pp, "w_ik_l", 0.0)
+        setParam(pp, "w_ik_r", 0.0)
+    end
     VR.setAlyxAlpha(pp, 255)
 end
 
@@ -1663,6 +1707,12 @@ function VR.moveHand(pp, field, posField, angField, model, pos, ang, jumped, dt)
         pp[field] = ent
     end
     if ent and IsValidEntity(ent) then
+        -- Hide redundant floating glove mesh when solid IK VR body arms are visible; keep prop as 6DoF weapon mount
+        local gAlpha = (pp.alyxAlpha and pp.alyxAlpha >= 200) and 0 or 255
+        if pp[field .. "Alpha"] ~= gAlpha and ent.SetRenderAlpha then
+            ent:SetRenderAlpha(gAlpha)
+            pp[field .. "Alpha"] = gAlpha
+        end
         ent:SetAbsOrigin(rPos)
         ent:SetAngles(rAng.x, rAng.y, rAng.z)
         return ent
@@ -1687,18 +1737,6 @@ function VR.updateHands(pp, now, dt, pos, yaw, pitch, eyeh, isVR)
     pp.offItem = offItem or 0
     pp.upFlags = upFlags or 0
 
-    local lEnt, rEnt
-    if bit(hflags, 1) then
-        lEnt = VR.moveHand(pp, "lhand", "lRenderPos", "lRenderAng", VR.GLOVE_L, lPos, lAng, lJump, dt)
-    else
-        VR.clearHandEnt(pp, "lhand", "lRenderPos", "lRenderAng")
-    end
-    if bit(hflags, 2) then
-        rEnt = VR.moveHand(pp, "rhand", "rRenderPos", "rRenderAng", VR.GLOVE_R, rPos, rAng, rJump, dt)
-    else
-        VR.clearHandEnt(pp, "rhand", "rRenderPos", "rRenderAng")
-    end
-
     if shown("vrbody") then
         local alpha = math.floor(math.max(0, math.min(255, tonumber(A.cfg.vralpha) or 255)))
         VR.setAlyxAlpha(pp, alpha)
@@ -1716,6 +1754,36 @@ function VR.updateHands(pp, now, dt, pos, yaw, pitch, eyeh, isVR)
             pp.head:SetAbsOrigin(headPos)
             pp.head:SetAngles(pitch or 0, yaw, 0)
         end
+    end
+
+    local lEnt, rEnt
+    if bit(hflags, 1) then
+        lEnt = VR.moveHand(pp, "lhand", "lRenderPos", "lRenderAng", VR.GLOVE_L, lPos, lAng, lJump, dt)
+    else
+        VR.clearHandEnt(pp, "lhand", "lRenderPos", "lRenderAng")
+    end
+    if bit(hflags, 2) then
+        rEnt = VR.moveHand(pp, "rhand", "rRenderPos", "rRenderAng", VR.GLOVE_R, rPos, rAng, rJump, dt)
+    else
+        VR.clearHandEnt(pp, "rhand", "rRenderPos", "rRenderAng")
+    end
+
+    if pp.rig and IsValidEntity(pp.rig) and pp.rig.SetGraphParameterVector and pp.alyxAlpha ~= 0 then
+        if bit(hflags, 1) and pp.lRenderPos then
+            pp.rig:SetGraphParameterVector("v_ik_l", pp.lRenderPos)
+            setParam(pp, "w_ik_l", 1.0)
+        else
+            setParam(pp, "w_ik_l", 0.0)
+        end
+        if bit(hflags, 2) and pp.rRenderPos then
+            pp.rig:SetGraphParameterVector("v_ik_r", pp.rRenderPos)
+            setParam(pp, "w_ik_r", 1.0)
+        else
+            setParam(pp, "w_ik_r", 0.0)
+        end
+    elseif pp.rig and IsValidEntity(pp.rig) then
+        setParam(pp, "w_ik_l", 0.0)
+        setParam(pp, "w_ik_r", 0.0)
     end
 
     local primEnt = bit(hflags, 4) and lEnt or rEnt
@@ -1836,6 +1904,7 @@ local function updatePuppet(pp, now, dt)
     dt = math.max(dt or 0, 0)
     local rt = now - pp.off - (pp.interp or INTERP_MIN)
     local pos, yaw, eyeh, flags, weapon, jumped, pitch = samplePuppet(pp, rt)
+    pp.flags = flags
     eyeh = math.min(math.max(eyeh or STAND_EYE, 0), STAND_EYE + 36)
     while #snaps > 3 and snaps[2].st < rt - 0.5 do table.remove(snaps, 1) end
 
@@ -1870,15 +1939,17 @@ local function updatePuppet(pp, now, dt)
     pos, yaw = pp.renderPos, pp.renderYaw
     pp.speed = pp.vel:Length()
 
-    local lift = math.min(math.max(eyeh - JUMP_FROM, 0), JUMP_MAX)
+    local lift = math.min(math.max(eyeh - TAG_CFG.JUMP_FROM, 0), TAG_CFG.JUMP_MAX)
     placeRig(pp, lift > 0 and pos + Vector(0, 0, lift) or pos, yaw)
-    updateMovement(pp, dt, yaw, math.min(math.max((CROUCH_FROM - eyeh) / (CROUCH_FROM - CROUCH_FULL), 0), 1))
+    updateMovement(pp, dt, yaw, math.min(math.max((TAG_CFG.CROUCH_FROM - eyeh) / (TAG_CFG.CROUCH_FROM - TAG_CFG.CROUCH_FULL), 0), 1))
     local vrHand, hflags, upFlags = VR.updateHands(pp, now, dt, pos, yaw, pitch, eyeh, bit(flags, 1))
     updateWeapon(pp, now, dt, weapon or 0, bit(flags, 16), vrHand, upFlags)
-    if not pp.noLookTarget and pp.rig.SetGraphLookTarget and pp.alyxAlpha ~= 0 then
-        local dir = eyeForward({ x = pitch or 0, y = yaw, z = 0 })
-        local ok = pcall(pp.rig.SetGraphLookTarget, pp.rig, pos + Vector(0, 0, eyeh) + dir * 200)
-        if not ok then pp.noLookTarget = true end
+    if pp.alyxAlpha ~= 0 and pp.rig.SetGraphParameterVector then
+        local vLook = eyeForward({ x = pitch or 0, y = 0, z = 0 }) * 100
+        pp.rig:SetGraphParameterVector("v_look", vLook)
+        setParam(pp, "w_look", 1.0)
+    else
+        setParam(pp, "w_look", 0.0)
     end
     VR.drawLaser(pp, hflags, dt)
     VR.updateTethers(pp, now)
@@ -1940,6 +2011,7 @@ local function addSnapshot(id, map, st, pos, yaw, pitch, eyeh, flags, weapon)
         end
     end
     pp.weapon = weapon
+    pp.flags = flags
     table.insert(snaps, s)
     if #snaps > 40 then table.remove(snaps, 1) end
 end
@@ -2190,7 +2262,7 @@ local function updateZones(now, p)
             elseif not inside and canSee(p, eye, at) then
                 local x, y = toScreen(eye, fwd, right, up, at)
                 if x then
-                    screenText(x - textWidth(label, px(18), true) / 2, y, label, px(18), true, WHITE, math.floor(220 * f), 0.12)
+                    screenText(x - textWidth(label, px(18), true) / 2, y, label, px(18), true, HUD.WHITE, math.floor(220 * f), 0.12)
                 end
             end
         end
@@ -2354,16 +2426,18 @@ end
 -- While the button is down mouse look is slowed to a thousandth: its tiny movements turn the object,
 -- and the camera is put back each time it drifts a hundredth of a degree, so it stays put.
 
-local TURN_SENS_DIV = 1000      -- mouse look slowed down this much while turning...
-local TURN_GAIN = 1.0           -- ...and an object degree per degree the view would have turned
-local TURN_RECENTER = 0.01      -- the camera is put back once it drifted this far (degrees)
-local TURN_TAG = 0.01           -- roll that marks each putting back (see updateTurning)
-local CARRY_TAU = 0.05          -- seconds to close the gap to where it should be
-local CARRY_MAX_SPEED = 1500
-local CARRY_LOSE = 60           -- this far off (stuck behind something) for CARRY_LOSE_TIME: let go
-local CARRY_LOSE_TIME = 0.5
-local CARRY_CLASSES = { prop_physics = true, prop_physics_override = true, prop_physics_multiplayer = true,
-    prop_physics_interactive = true }
+local CARRY_CFG = {
+    TURN_SENS_DIV   = 1000,      -- mouse look slowed down this much while turning...
+    TURN_GAIN       = 1.0,       -- ...and an object degree per degree the view would have turned
+    TURN_RECENTER   = 0.01,      -- the camera is put back once it drifted this far (degrees)
+    TURN_TAG        = 0.01,      -- roll that marks each putting back (see updateTurning)
+    TAU             = 0.05,      -- seconds to close the gap to where it should be
+    MAX_SPEED       = 1500,
+    LOSE            = 60,        -- this far off (stuck behind something) for LOSE_TIME: let go
+    LOSE_TIME       = 0.5,
+    CLASSES         = { prop_physics = true, prop_physics_override = true, prop_physics_multiplayer = true,
+        prop_physics_interactive = true },
+}
 
 local function axes(a)          -- forward, right, up of an angle (Source's conventions)
     local sp, cp = math.sin(math.rad(a.x)), math.cos(math.rad(a.x))
@@ -2396,7 +2470,7 @@ local function interactKey() return rawget(_G, "INTERACT") or "E" end
 -- what the game itself carries for you
 local function gameCarried(p)
     for _, e in ipairs(Entities:FindAllInSphere(p:GetOrigin(), 200)) do
-        if e:Attribute_GetIntValue("picked_up", 0) == 1 and CARRY_CLASSES[e:GetClassname()] then return e end
+        if e:Attribute_GetIntValue("picked_up", 0) == 1 and CARRY_CFG.CLASSES[e:GetClassname()] then return e end
     end
     return nil
 end
@@ -2446,7 +2520,7 @@ local function startTurning(p)
     local sens = Convars:GetFloat("mouse_pitchyaw_sensitivity") or rawget(_G, "MOUSE_SENSITIVITY") or 50
     local view = p:EyeAngles()
     c.turning, c.sens, c.view, c.last, c.tag, c.pending = true, sens, QAngle(view.x, view.y, 0), view, view.z, nil
-    SendToConsole("mouse_pitchyaw_sensitivity " .. sens / TURN_SENS_DIV)
+    SendToConsole("mouse_pitchyaw_sensitivity " .. sens / CARRY_CFG.TURN_SENS_DIV)
 end
 
 -- How far the mouse turned the camera since last tick, in degrees (yaw, pitch); the camera is put back
@@ -2455,15 +2529,15 @@ end
 -- landed, and from then on the camera moved from where it was put back to.
 local function updateTurning(c, view, now)
     local from = c.last
-    if c.pending and math.abs(angleDiff(view.z, c.pending)) < TURN_TAG / 4 then
+    if c.pending and math.abs(angleDiff(view.z, c.pending)) < CARRY_CFG.TURN_TAG / 4 then
         from = c.view
         c.tag, c.pending = c.pending, nil
     end
     c.last = view
     local dyaw, dpitch = angleDiff(view.y, from.y), view.x - from.x
-    if math.max(math.abs(angleDiff(view.y, c.view.y)), math.abs(view.x - c.view.x)) > TURN_RECENTER
+    if math.max(math.abs(angleDiff(view.y, c.view.y)), math.abs(view.x - c.view.x)) > CARRY_CFG.TURN_RECENTER
         and (not c.pending or now - c.pendingAt > 0.5) then
-        if not c.pending then c.pending = math.abs(angleDiff(c.tag, TURN_TAG)) < TURN_TAG / 4 and 2 * TURN_TAG or TURN_TAG end
+        if not c.pending then c.pending = math.abs(angleDiff(c.tag, CARRY_CFG.TURN_TAG)) < CARRY_CFG.TURN_TAG / 4 and 2 * CARRY_CFG.TURN_TAG or CARRY_CFG.TURN_TAG end
         c.pendingAt = now
         SendToConsole(string.format("setang_exact %.6f %.6f %.4f", c.view.x, c.view.y, c.pending))
     end
@@ -2482,7 +2556,7 @@ local function updateCarry(p, now)
     local yf, yr, yu = axes(QAngle(0, view.y, 0))
     if c.turning then
         local dyaw, dpitch = updateTurning(c, view, now)
-        dyaw, dpitch = dyaw * TURN_SENS_DIV * TURN_GAIN, dpitch * TURN_SENS_DIV * TURN_GAIN
+        dyaw, dpitch = dyaw * CARRY_CFG.TURN_SENS_DIV * CARRY_CFG.TURN_GAIN, dpitch * CARRY_CFG.TURN_SENS_DIV * CARRY_CFG.TURN_GAIN
         if dyaw ~= 0 or dpitch ~= 0 then
             -- left/right turns it around your view's up axis, up/down tips it toward or away from you
             local _, right, up = axes(c.view)
@@ -2495,9 +2569,9 @@ local function updateCarry(p, now)
     local vf, vr, vu = axes(view)
     local center = e:GetCenter()
     local gap = p:EyePosition() + fromBasis(c.off, vf, vr, vu) - center
-    if gap:Length() > CARRY_LOSE then
+    if gap:Length() > CARRY_CFG.LOSE then
         c.lostAt = c.lostAt or now
-        if now - c.lostAt > CARRY_LOSE_TIME then
+        if now - c.lostAt > CARRY_CFG.LOSE_TIME then
             dropCarry(true)
             return
         end
@@ -2510,9 +2584,9 @@ local function updateCarry(p, now)
     local shift = e:GetCenter() - center
     if shift:Length() > 0.01 then e:SetAbsOrigin(e:GetOrigin() - shift) end
     SetPhysAngularVelocity(e, Vector(0, 0, 0))
-    local v = gap * (1 / CARRY_TAU)
+    local v = gap * (1 / CARRY_CFG.TAU)
     local speed = v:Length()
-    if speed > CARRY_MAX_SPEED then v = v * (CARRY_MAX_SPEED / speed) end
+    if speed > CARRY_CFG.MAX_SPEED then v = v * (CARRY_CFG.MAX_SPEED / speed) end
     v = v + p:GetVelocity() + Vector(0, 0, (Convars:GetFloat("sv_gravity") or 500) * FrameTime())
     e:ApplyAbsVelocityImpulse(v - GetPhysVelocity(e))
     -- NoVR still counts it as carried (no aiming down sights meanwhile), and the hands stay empty
@@ -2654,11 +2728,15 @@ end
 
 reg("amp_cfg", function(key, value)
     A.cfg[key] = value
+    if A.VRPanel and A.VRPanel.OnConfigChanged then A.VRPanel.OnConfigChanged(key, value) end
     if key == "mp" and value == "1" and A.World and A.World.SyncResin then A.World.SyncResin() end
     if key == "mp" and value ~= "1" then
         for id in pairs(A.puppets) do removePuppet(id) end
         VR.clearPins()
         A.zoneStatus = nil
+        if A.Stations and A.Stations.Reset then A.Stations.Reset() end
+        if A.Assist and A.Assist.Reset then A.Assist.Reset() end
+        if A.Coop and A.Coop.Reset then A.Coop.Reset() end
     end
 end)
 
@@ -2673,6 +2751,10 @@ end)
 reg("amp_clear", function()
     for id in pairs(A.puppets) do removePuppet(id) end
     VR.clearPins()
+    if A.VRPanel and A.VRPanel.Close then A.VRPanel.Close(true) end
+    if A.Stations and A.Stations.Reset then A.Stations.Reset() end
+    if A.Assist and A.Assist.Reset then A.Assist.Reset() end
+    if A.Coop and A.Coop.Reset then A.Coop.Reset() end
 end)
 
 reg("amp_s", function(id, map, st, x, y, z, yaw, pitch, eyeh, flags, weapon)
@@ -2733,9 +2815,30 @@ end)
 
 reg("amp_pin", function()
     if not mpActive() or A.unloading or A.transitioning or (A.menu and A.menu.open) then return end
+    if A.VRPanel and A.VRPanel.IsOpen and A.VRPanel.IsOpen() then return end
     local p = Entities:GetLocalPlayer()
     if p and IsValidEntity(p) and p:GetHealth() > 0 then
         VR.placePin(p:EyePosition(), eyeForward(p:EyeAngles()), p, Time())
+    end
+end)
+
+reg("amp_unstuck", function()
+    if A.Assist and A.Assist.Unstuck then
+        A.Assist.Unstuck(Entities:GetLocalPlayer())
+    end
+end)
+
+reg("amp_toss", function(kind)
+    if A.Coop and A.Coop.TossItem then
+        A.Coop.TossItem(kind)
+    end
+end)
+
+reg("amp_talk", function(id, on)
+    local pp = A.puppets[tonumber(id)]
+    if pp then
+        pp.talking = (on == "1")
+        pp.talkUntil = pp.talking and (Time() + 6.0) or nil
     end
 end)
 
@@ -2770,21 +2873,6 @@ end)
 
 reg("amp_go", function(id) goZone(id) end)
 
-reg("amp_k", function(idx, class, x, y, z)
-    idx = tonumber(idx)
-    local e = idx and EntIndexToHScript(idx)
-    if not e or not IsValidEntity(e) or e:GetClassname() ~= class then return end
-    if not (A.World and A.World.IsHostile and A.World.IsHostile(e)) then return end
-    if e:GetHealth() <= 0 then return end
-    if (e:GetOrigin() - Vector(tonumber(x), tonumber(y), tonumber(z))):Length() > 600 then return end
-    A.suppressKill[idx] = true
-    DoEntFireByInstanceHandle(e, "SetHealth", "0", 0, nil, nil)
-    if A.core then A.core:SetThink(function()
-        if IsValidEntity(e) and e:GetHealth() > 0 then e:Kill() end
-        return nil
-    end, "amp_kill_" .. idx, 1.0) end
-end)
-
 reg("amp_msg", function(secs, ...)
     A.Note(displayName(table.concat({ ... }, " ")))
 end)
@@ -2796,11 +2884,6 @@ end)
 reg("amp_chat", function(name, ...)
     local txt = table.concat({ ... }, " ")
     A.Feed(displayName(name) .. ": " .. txt)
-    if A.cfg.role == "host" and (txt == "!multitool" or txt == "!give multitool") then
-        VR.equipItem("multitool")
-    elseif A.cfg.role == "host" and txt == "!flashlight" then
-        VR.equipItem("flashlight")
-    end
 end)
 
 -- dim the world the way the game does when it pauses (a screen fade that stays until faded back)
@@ -2826,10 +2909,10 @@ reg("amp_hold", function(on, ...)
     if not A.hold then return end
     local _, h = screenSize()
     local y = h * 0.4
-    centerText(y, "P A U S E D", px(42), true, WHITE, 250, 0.6)
+    centerText(y, "P A U S E D", px(42), true, HUD.WHITE, 250, 0.6)
     local who = table.concat({ ... }, " ")
     local sub = who ~= "" and ("Waiting for " .. displayName(who) .. " to finish loading") or "Waiting for everyone to finish loading"
-    centerText(y + px(58), sub, px(22), false, DIM, 230, 0.6)
+    centerText(y + px(58), sub, px(22), false, HUD.DIM, 230, 0.6)
 end)
 
 -- the right mouse button (NoVR, see hookNoVRFire): turns what you carry (unless that's switched off in
@@ -2886,16 +2969,17 @@ end
 
 listen("entity_killed", function(info)
     local idx = info.entindex_killed
-    if A.suppressKill[idx] then
-        A.suppressKill[idx] = nil
-        return
-    end
     if not mpActive() then return end
     if A.World then A.World.OnKilled(idx) end
 end)
 
 listen("player_hurt", function(info)
-    if info.health and info.health <= 0 then
+    local p = Entities:GetLocalPlayer()
+    local hp = info and info.health
+    local coopHandles = mpActive() and shown("cooprevive") and A.Coop and A.Coop.OnPlayerHurt ~= nil
+    if A.Coop and A.Coop.OnPlayerHurt then A.Coop.OnPlayerHurt(p, hp) end
+    if A.Assist and A.Assist.OnPlayerHealth then A.Assist.OnPlayerHealth(p, hp) end
+    if hp and hp <= 0 and not coopHandles then
         A.HideOverlays()  -- a save gets loaded next
         A.Emit("died")
     end
@@ -2963,17 +3047,41 @@ end)
 
 function VR.markReload() A.vrReloadUntil = Time() + 1.5 end
 for _, ev in ipairs({
-    "player_eject_clip", "player_pistol_clip_inserted", "player_pistol_chambered_round",
-    "player_shotgun_open", "player_shotgun_shell_loaded",
+    "player_eject_clip", "player_pistol_chambered_round",
+    "player_shotgun_open",
     "player_rapidfire_opened_casing", "player_rapidfire_closed_casing",
 }) do
     listen(ev, VR.markReload)
 end
+for _, ev in ipairs({
+    "player_pistol_clip_inserted", "player_shotgun_shell_loaded",
+}) do
+    listen(ev, function()
+        VR.markReload()
+        if A.Coop and A.Coop.OnItemConsumed and mpActive() then A.Coop.OnItemConsumed() end
+    end)
+end
 
-listen("item_pickup", function(info) if A.World and A.World.OnVRPickup and mpActive() then A.World.OnVRPickup(info) end end)
-listen("item_released", function(info) if A.World and A.World.OnVRRelease and mpActive() then A.World.OnVRRelease(info) end end)
+listen("item_pickup", function(info)
+    if A.World and A.World.OnVRPickup and mpActive() then A.World.OnVRPickup(info) end
+    if A.Coop and A.Coop.OnItemPickup and mpActive() then A.Coop.OnItemPickup(info) end
+end)
+listen("item_released", function(info)
+    if A.Coop and A.Coop.OnItemReleased and mpActive() then A.Coop.OnItemReleased(info) end
+    if A.World and A.World.OnVRRelease and mpActive() then A.World.OnVRRelease(info) end
+end)
+listen("player_grabbed_by_barnacle", function() if A.Coop and A.Coop.OnBarnacleGrab and mpActive() then A.Coop.OnBarnacleGrab(true) end end)
+listen("player_released_by_barnacle", function() if A.Coop and A.Coop.OnBarnacleGrab and mpActive() then A.Coop.OnBarnacleGrab(false) end end)
+listen("player_retrieved_backpack_clip", function() if A.Coop and A.Coop.OnBackpackClip and mpActive() then A.Coop.OnBackpackClip() end end)
+listen("player_removed_item_from_itemholder", function(info) if A.Coop and A.Coop.OnWristItemRemoved and mpActive() then A.Coop.OnWristItemRemoved(info) end end)
+for _, cev in ipairs({
+    "player_rapidfire_inserted_capsule_in_chamber", "player_rapidfire_inserted_capsule_in_magazine",
+    "player_drop_ammo_in_backpack", "player_health_pen_used", "player_stored_item_in_itemholder",
+}) do
+    listen(cev, function() if A.Coop and A.Coop.OnItemConsumed and mpActive() then A.Coop.OnItemConsumed() end end)
+end
 listen("grabbity_glove_pull", function(info) if A.World and A.World.OnVRPull and mpActive() then A.World.OnVRPull(info) end end)
-listen("grabbity_glove_catch", function(info) if A.World and A.World.OnVRPull and mpActive() then A.World.OnVRPull(info) end end)
+listen("grabbity_glove_catch", function(info) if A.World and A.World.OnVRPull and mpActive() then A.World.OnVRPull(info, true) end end)
 listen("grabbity_glove_locked_on_start", function(info) VR.setGGLock(info, true) end)
 listen("grabbity_glove_locked_on_stop", function(info) VR.setGGLock(info, false) end)
 listen("player_drop_resin_in_backpack", function(info) if A.World and A.World.OnVRResin and mpActive() then A.World.OnVRResin(info) end end)
@@ -3048,18 +3156,19 @@ local ACTIONS = {
     { h = "syncall", c = "resync" },
     { h = "stophost", c = "leave" },
 }
-local MENU_L, MENU_R, MENU_ROW0, MENU_ROW_H = -166, 166, 118, 27    -- HUD units (640x480, x from the centre)
-local MENU_ACT0 = 325                                                -- the first action row's top
-local MENU_TOP = 70                                                  -- the menu's area (leaving it unlights the row)
-local MENU_BOTTOM = { s = 377, h = 431, c = 431 }
-local CURSOR_SPEED = 15         -- cursor pixels per thousandth of a degree the view would have turned...
-local CURSOR_SENS = 50          -- ...at this mouse sensitivity (so it moves alike for everyone)
-local CURSOR_PITCH = 0.65       -- the view turns about half as fast again up/down; even it out
-local CURSOR_DOT = "k"          -- the cursor in AlyxMPMenuFx
--- NoVR's fire button (novr.lua sets it on every level load, hookNoVRFire adds to it); the menu borrows it
--- while it's open
-local NOVR_ALIASES = { { "+customattack", NOVR_FIRE_ALIAS .. ";amp_trigger" }, { "-customattack", "-iv_attack" } }
-local MENU_ALIASES = { { "+customattack", "amp_menu_click" }, { "-customattack", "amp_menu_unclick" } }
+local MENU_CFG = {
+    L = -166, R = 166, ROW0 = 118, ROW_H = 27,                         -- HUD units (640x480, x from the centre)
+    ACT0 = 325,                                                        -- the first action row's top
+    TOP = 70,                                                          -- the menu's area (leaving it unlights the row)
+    BOTTOM = { s = 377, h = 431, c = 431 },
+    CURSOR_SPEED = 15,         -- cursor pixels per thousandth of a degree the view would have turned...
+    CURSOR_SENS = 50,          -- ...at this mouse sensitivity (so it moves alike for everyone)
+    CURSOR_PITCH = 0.65,       -- the view turns about half as fast again up/down; even it out
+    CURSOR_DOT = "k",          -- the cursor in AlyxMPMenuFx
+    -- NoVR's fire button (novr.lua sets it on every level load, hookNoVRFire adds to it); the menu borrows it while open
+    NOVR_ALIASES = { { "+customattack", NOVR_FIRE_ALIAS .. ";amp_trigger" }, { "-customattack", "-iv_attack" } },
+    MENU_ALIASES = { { "+customattack", "amp_menu_click" }, { "-customattack", "amp_menu_unclick" } },
+}
 
 local function hudAnim(name) SendToConsole("testhudanim " .. name) end
 
@@ -3091,18 +3200,18 @@ end
 local function rowAt(x, y)
     local s, cx = hudScale()
     local u, v = (x - cx) / s, y / s
-    if u < MENU_L or u > MENU_R then return nil end
-    local i = math.floor((v - MENU_ROW0) / MENU_ROW_H) + 1
-    if v >= MENU_ROW0 and i >= 1 and i <= #MENU then return i end
-    local j = math.floor((v - MENU_ACT0) / MENU_ROW_H) + 1
-    if v >= MENU_ACT0 and j >= 1 and j <= #ACTIONS and ACTIONS[j][A.menu.role or "s"] then return -j end
+    if u < MENU_CFG.L or u > MENU_CFG.R then return nil end
+    local i = math.floor((v - MENU_CFG.ROW0) / MENU_CFG.ROW_H) + 1
+    if v >= MENU_CFG.ROW0 and i >= 1 and i <= #MENU then return i end
+    local j = math.floor((v - MENU_CFG.ACT0) / MENU_CFG.ROW_H) + 1
+    if v >= MENU_CFG.ACT0 and j >= 1 and j <= #ACTIONS and ACTIONS[j][A.menu.role or "s"] then return -j end
     return nil
 end
 
 local function insideMenu(x, y)
     local s, cx = hudScale()
     local u, v = (x - cx) / s, y / s
-    return u >= MENU_L - 20 and u <= MENU_R + 20 and v >= MENU_TOP and v <= MENU_BOTTOM[A.menu.role or "s"]
+    return u >= MENU_CFG.L - 20 and u <= MENU_CFG.R + 20 and v >= MENU_CFG.TOP and v <= MENU_CFG.BOTTOM[A.menu.role or "s"]
 end
 
 local function menuHover(i, sound)
@@ -3125,12 +3234,12 @@ function A.MenuOpen()
     if IS_VR or m.open or not p or p:GetHealth() <= 0 then return end
     if A.carry then dropCarry(true) end     -- (E switches things in the menu)
     m.open, m.hover, m.pressed = true, nil, false
-    setAliases(MENU_ALIASES)
+    setAliases(MENU_CFG.MENU_ALIASES)
     -- the mouse drives the cursor; the view stays where it is
     local sens = Convars:GetFloat("mouse_pitchyaw_sensitivity") or rawget(_G, "MOUSE_SENSITIVITY") or 50
     local view = p:EyeAngles()
     m.cap = { sens = sens, view = QAngle(view.x, view.y, 0), last = view, tag = view.z }
-    SendToConsole("mouse_pitchyaw_sensitivity " .. sens / TURN_SENS_DIV)
+    SendToConsole("mouse_pitchyaw_sensitivity " .. sens / CARRY_CFG.TURN_SENS_DIV)
     local w, h = screenSize()
     m.cx, m.cy = w / 2, h / 2
     -- the game's reticle (the brackets round the middle of the screen) would sit in the menu
@@ -3149,7 +3258,7 @@ function A.MenuClose(quiet)
     if not m.open then return end
     m.open, m.showAt, m.hover = false, nil, nil
     hudAnim("AmpMenuClose")
-    setAliases(NOVR_ALIASES)
+    setAliases(MENU_CFG.NOVR_ALIASES)
     -- the mouse button is still down from a click in the menu: its release mustn't let go of the trigger
     if m.pressed then SendToConsole("alias -customattack \"alias -customattack -iv_attack\"") end
     m.pressed = false
@@ -3217,10 +3326,10 @@ local function updateMenu(now, p)
     local c = m.cap
     if c then
         local dyaw, dpitch = updateTurning(c, p:EyeAngles(), now)
-        local k = TURN_SENS_DIV * CURSOR_SPEED * CURSOR_SENS / math.max(c.sens, 1)
+        local k = CARRY_CFG.TURN_SENS_DIV * MENU_CFG.CURSOR_SPEED * MENU_CFG.CURSOR_SENS / math.max(c.sens, 1)
         local w, h = screenSize()
         local x = math.max(0, math.min(w - 1, m.cx - dyaw * k))
-        local y = math.max(0, math.min(h - 1, m.cy + dpitch * k * CURSOR_PITCH))
+        local y = math.max(0, math.min(h - 1, m.cy + dpitch * k * MENU_CFG.CURSOR_PITCH))
         if x ~= m.cx or y ~= m.cy then
             m.cx, m.cy = x, y
             local i = rowAt(x, y)
@@ -3228,7 +3337,7 @@ local function updateMenu(now, p)
         end
         local size = px(34)
         local tx, ty = math.floor(m.cx - size / 2 + 0.5), math.floor(m.cy - size / 2 + 0.5)
-        DebugScreenTextPretty(tx, ty, 0, CURSOR_DOT, 255, 236, 170, 255, 0, "AlyxMPMenuFx", size, false)
+        DebugScreenTextPretty(tx, ty, 0, MENU_CFG.CURSOR_DOT, 255, 236, 170, 255, 0, "AlyxMPMenuFx", size, false)
     end
 end
 
@@ -3280,6 +3389,10 @@ local function tick()
                 A.Emit("err", "world", tostring(err))
             end
         end
+        if A.VRPanel and A.VRPanel.Tick then pcall(A.VRPanel.Tick, now, p, IS_VR) end
+        if A.Stations and A.Stations.Tick then pcall(A.Stations.Tick, now, p) end
+        if A.Assist and A.Assist.Tick then pcall(A.Assist.Tick, now, p) end
+        if A.Coop and A.Coop.Tick then pcall(A.Coop.Tick, now, p) end
         sendLocalState(now, p)
         VR.sendHands(now, p)
         if IS_VR and mpActive() then VR.checkPin(now, p) end
@@ -3336,6 +3449,10 @@ local function startNow()
     lastTick = Time()
     core:SetThink(safeTick, "amp_tick", 0)
     if A.World then A.World.Start() end
+    if A.VRPanel and A.VRPanel.Init then A.VRPanel.Init(A) end
+    if A.Stations and A.Stations.Init then A.Stations.Init(A, A.World); A.Stations.HookMap() end
+    if A.Assist and A.Assist.Init then A.Assist.Init(A, A.World) end
+    if A.Coop and A.Coop.Init then A.Coop.Init(A, A.World) end
     SpawnEntityFromTableAsynchronous("logic_script", { targetname = "alyxmp_precache", vscripts = "alyxmp/precache.lua" }, function()
         A.ready = true
         A.unloading = false

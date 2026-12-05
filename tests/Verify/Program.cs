@@ -179,38 +179,59 @@ namespace AlyxMP.Verify
                     Assert(Clean.GuestWorld($"pn 0 0 0 {tag}", out _) == $"pn 0 0 0 {tag}", $"Valid pn tag '{tag}' failed");
                 Assert(Clean.GuestWorld("pn 0 0 0 bad;tag", out _) == null, "Injection in pn tag must fail");
                 Assert(Clean.GuestWorld("pn 0 0 0", out _) == null, "Short pn must fail");
+
+                // v1.1.0 GuestWorld: hc, cs, hl, cp, sp + host-only cp wipe
+                Assert((byte)Msg.Voice == 27 && (byte)Msg.VoiceControl == 28, "Msg.Voice/VoiceControl IDs mismatch");
+                Assert(Clean.GuestWorld("hc =hc1@10,20,30 heal_start", out _) == "hc =hc1@10,20,30 heal_start", "Valid hc failed");
+                Assert(Clean.GuestWorld("hc =hc1@10,20,30 disable", out _) == null, "Invalid hc state must fail");
+                Assert(Clean.GuestWorld("cs =cs1@10,20,30 open", out _) == "cs =cs1@10,20,30 open", "Valid cs failed");
+                Assert(Clean.GuestWorld("cs =cs1@10,20,30 hack", out _) == null, "Invalid cs state must fail");
+                Assert(Clean.GuestWorld("hl down 10 20 30", out var hlWhere) != null && Math.Abs(hlWhere[2] - 30) < 0.01, "Valid hl failed");
+                Assert(Clean.GuestWorld("cp hp 45", out _) == "cp hp 45", "Valid cp hp failed");
+                Assert(Clean.GuestWorld("cp down 10 20 30", out _) == "cp down 10 20 30", "Valid cp down failed");
+                Assert(Clean.GuestWorld("cp rev 2 45", out _) == "cp rev 2 45", "Valid cp rev failed");
+                Assert(Clean.GuestWorld("cp heal 2 30", out _) == "cp heal 2 30", "Valid cp heal failed");
+                Assert(Clean.GuestWorld("cp barn 1 10 20 30", out _) == "cp barn 1 10 20 30", "Valid cp barn failed");
+                Assert(Clean.GuestWorld("cp wipe 1", out _) == null, "GuestWorld('cp wipe 1') must be rejected");
+                Assert(Clean.HostOnlyWorld("cp wipe 1"), "HostOnlyWorld('cp wipe 1') must be true");
+                Assert(Clean.GuestWorld("sp 1 item_hlvr_clip_energygun 10 20 30 0 90 0 120 0 40", out var spWhere) != null && Math.Abs(spWhere[0] - 10) < 0.01, "Valid sp failed");
+                Assert(Clean.GuestWorld("sp 1 weapon_rpg 10 20 30 0 90 0 0 0 0", out _) == null, "Non-whitelisted sp class must fail");
+                Assert(Clean.GuestWorld("sp 1 item_hlvr_clip_energygun 10 20 30 0 90 0 5000 0 0", out _) == null, "Excessive sp velocity (>2000) must fail");
+                Assert(Clean.GuestWorld("p =amp_sp_2_1@10,20,30 10 20 30 0 0 0", out _) != null, "RefRx must accept shared =amp_sp_id_seq@x,y,z ref");
             });
 
-            Check("Launcher source contract (Proto == 5, JournalKinds, WorldRange, Settings switches)", () =>
+            Check("Launcher source contract (Proto == 6, JournalKinds, WorldRange, Settings switches)", () =>
             {
                 var sessionText = File.ReadAllText(Path.Combine(repoRoot, "src", "Launcher", "Session.cs"));
-                Assert(sessionText.Contains("public const int Proto = 5;"), "Session.Proto != 5");
+                Assert(sessionText.Contains("public const int Proto = 6;"), "Session.Proto != 6");
                 Assert(!sessionText.Contains("was sending far too much"), "Session.Allowed must not disconnect authenticated players");
                 Assert(sessionText.Contains("JournalKinds") && !sessionText.Contains("\"rs\"") && !sessionText.Contains("\"gg\"") && !sessionText.Contains("\"rg\""),
                     "Live-only verbs must not be inside JournalKinds");
-                Assert(sessionText.Contains("{ \"pn\", 6000 }"), "Session.WorldRange missing pn=6000");
+                Assert(sessionText.Contains("{ \"pn\", 6000 }") && sessionText.Contains("{ \"hc\", 6000 }") && sessionText.Contains("{ \"sp\", 4000 }"), "Session.WorldRange missing v1.1.0 entries");
                 Assert(sessionText.Contains("CutsceneGraceSeconds = 90") && sessionText.Contains("IsAdjacentScriptedTransition"),
                     "Session.cs missing adjacent scripted transition grace window");
 
                 var settingsText = File.ReadAllText(Path.Combine(repoRoot, "src", "Launcher", "Settings.cs"));
-                Assert(settingsText.Contains("\"vrbody\"") && settingsText.Contains("\"vralpha\"") && settingsText.Contains("\"vrresin\""),
-                    "Settings.cs missing vrbody/vrresin config keys");
+                Assert(settingsText.Contains("\"vrbody\"") && settingsText.Contains("\"vralpha\"") && settingsText.Contains("\"vrresin\"")
+                    && settingsText.Contains("\"vrpanel\"") && settingsText.Contains("\"cooprevive\"") && settingsText.Contains("\"shareammo\"")
+                    && settingsText.Contains("\"vrmute\""),
+                    "Settings.cs missing v1.1.0 config keys");
             });
 
             EnsureLua(repoRoot);
 
-            Check("Lua startup in VR and NoVR modes (zero errors, A.PROTO == 5)", () =>
+            Check("Lua startup in VR and NoVR modes (zero errors, A.PROTO == 6)", () =>
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
-                Assert(ReadNumber(sharedLua, "AMP.PROTO") == 5, "AMP.PROTO != 5 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.0.1", "Unexpected AMP.VERSION");
+                Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.1.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
                 Assert(errsVr.Count == 0, $"Unexpected VR startup errors: {string.Join("; ", errsVr)}");
 
                 ResetLuaEnv(sharedLua, false, "a2_pistol");
-                Assert(ReadNumber(sharedLua, "AMP.PROTO") == 5, "AMP.PROTO != 5 in NoVR");
+                Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in NoVR");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "NoVR startup did not reach ready=true");
                 var errsNoVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -246,8 +267,8 @@ namespace AlyxMP.Verify
                 Assert(ReadNumber(sharedLua, "#_MOCK.EntitiesByClass('info_hlvr_equip_player')") >= 1, "Receiving us for item_hlvr_multitool in VR should spawn info_hlvr_equip_player");
                 sharedLua.DoString("_MOCK.RunCommand('amp_chat Guest !multitool'); _MOCK.StepTime(0.05)");
                 Assert(ReadNumber(sharedLua, "#_MOCK.EntitiesByClass('info_hlvr_equip_player')") == 1, "Client must ignore !multitool");
-                sharedLua.DoString("_MOCK.RunCommand('amp_cfg role host'); _MOCK.RunCommand('amp_give multitool'); _MOCK.RunCommand('amp_chat Host !multitool'); _MOCK.StepTime(0.05)");
-                Assert(ReadNumber(sharedLua, "#_MOCK.EntitiesByClass('info_hlvr_equip_player')") >= 3, "amp_give and host !multitool should spawn info_hlvr_equip_player");
+                sharedLua.DoString("_MOCK.RunCommand('amp_cfg role host'); _MOCK.RunCommand('amp_chat Host !multitool'); _MOCK.RunCommand('amp_give multitool'); _MOCK.StepTime(0.05)");
+                Assert(ReadNumber(sharedLua, "#_MOCK.EntitiesByClass('info_hlvr_equip_player')") == 2, "Only amp_give (never chat !multitool) should spawn info_hlvr_equip_player");
 
                 // Regression: parented shotgun shell inside hlvr_weapon_shotgun must NEVER be tracked in W.items, emit pg, or be killed by pg!
                 sharedLua.DoString(@"
@@ -444,7 +465,7 @@ namespace AlyxMP.Verify
                 Assert(ReadBool(sharedLua, "AMP.World.IsHostile(_STR)"), "npc_strider not hostile");
             });
 
-            Check("Shared resin: emit rs <delta>, receive rs executes hlvr_addresources without echo", () =>
+            Check("Shared resin: emit rs <delta>, receive rs equips cheat-free set_resin without echo", () =>
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol", 10);
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
@@ -459,7 +480,8 @@ namespace AlyxMP.Verify
                 ");
                 Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l == "[AMP]w rs 3"), "Expected [AMP]w rs 3");
                 sharedLua.DoString("_MOCK.ClearLogs(); _MOCK.RunCommand('amp_w ~ 1 rs 5'); _MOCK.StepTime(0.5)");
-                Assert(ReadStringList(sharedLua, "_MOCK.consoleCmds").Any(c => c == "hlvr_addresources 0 0 0 5"), "Expected hlvr_addresources 0 0 0 5");
+                Assert(ReadNumber(sharedLua, "_MOCK.player._resin") == 18, "Expected cheat-free set_resin to update resin from 13 to 18");
+                Assert(!ReadStringList(sharedLua, "_MOCK.consoleCmds").Any(c => c.Contains("hlvr_addresources")), "Must not rely on FCVAR_CHEAT hlvr_addresources when localResin is known");
                 Assert(!ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w rs ")), "Echo loop on rs");
             });
 
@@ -536,6 +558,229 @@ namespace AlyxMP.Verify
                 Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l == "[AMP]w pn 500.0 10.0 80.0 door"), "NoVR amp_pin failed");
                 sharedLua.DoString("_MOCK.RunCommand('amp_unload')");
                 Assert(ReadBool(sharedLua, "AMP.pins[0] == nil"), "amp_unload did not clear pins");
+            });
+
+            Check("Issue #7: Avatar Two-Bone Arm IK (v_ik_l/r, w_ik_l/r) + Vector LookAt (v_look, w_look) + glove fallback", () =>
+            {
+                ResetLuaEnv(sharedLua, true, "a2_pistol");
+                sharedLua.DoString("_MOCK.StepTime(0.6)");
+                sharedLua.DoString(@"
+                    _MOCK.RunCommand('amp_cfg mp 1')
+                    _MOCK.RunCommand('amp_cfg id 1')
+                    _MOCK.RunCommand('amp_p 2 Alex')
+                    _MOCK.RunCommand('amp_s 2 a2_pistol 1.0 100 200 0 90 -15 64 1 1')
+                    _MOCK.RunCommand('amp_h ~ 2 a2_pistol 1.0 85 215 46 0 90 0 115 215 50 0 90 0 3 0 1')
+                    _MOCK.StepTime(0.2)
+                ");
+                Assert(ReadNumber(sharedLua, "AMP.puppets[2].rig:GetGraphParameter('w_ik_l')") == 1.0, "Expected w_ik_l == 1.0 in VR body mode");
+                Assert(ReadNumber(sharedLua, "AMP.puppets[2].rig:GetGraphParameter('w_ik_r')") == 1.0, "Expected w_ik_r == 1.0 in VR body mode");
+                Assert(ReadNumber(sharedLua, "AMP.puppets[2].rig:GetGraphParameter('w_look')") == 1.0, "Expected w_look == 1.0");
+                Assert(ReadBool(sharedLua, "AMP.puppets[2].rig:GetGraphParameter('v_ik_l') ~= nil and AMP.puppets[2].rig:GetGraphParameter('v_look') ~= nil"), "Missing v_ik_l or v_look vector parameter");
+                Assert(ReadNumber(sharedLua, "AMP.puppets[2].rhand._alpha") == 0, "Redundant floating glove should be hidden (alpha=0) when solid IK body active");
+
+                sharedLua.DoString("_MOCK.RunCommand('amp_cfg vrbody 0'); _MOCK.StepTime(0.1)");
+                Assert(ReadNumber(sharedLua, "AMP.puppets[2].rig:GetGraphParameter('w_ik_l')") == 0.0, "w_ik_l must reset to 0 when vrbody=0");
+                Assert(ReadNumber(sharedLua, "AMP.puppets[2].rhand._alpha") == 255, "Floating glove fallback must restore alpha=255 when vrbody=0");
+            });
+
+            Check("Issue #1: In-VR World-Space Panel (vrpanel.lua) open, ray hit, toggles, actions, and teardown", () =>
+            {
+                ResetLuaEnv(sharedLua, true, "a2_pistol");
+                sharedLua.DoString("_MOCK.StepTime(0.6)");
+                sharedLua.DoString("_MOCK.RunCommand('amp_cfg mp 1'); _MOCK.RunCommand('amp_cfg id 1')");
+                sharedLua.DoString("_MOCK.FireGameEvent('player_opened_game_menu', {})");
+                Assert(ReadBool(sharedLua, "AMP.VRPanel.IsOpen()"), "VRPanel should open on player_opened_game_menu");
+                sharedLua.DoString("_MOCK.ClearLogs(); assert(AMP.VRPanel.Click(12))");
+                Assert(ReadStr(sharedLua, "AMP.cfg.vrmute") == "1", "Row 12 should toggle vrmute=1");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('cfg ')").Any(l => l == "[AMP]cfg vrmute 1"), "Missing [AMP]cfg vrmute 1");
+                sharedLua.DoString("_MOCK.ClearLogs(); assert(AMP.VRPanel.Click(1))");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('act ')").Any(l => l == "[AMP]act resync"), "Row 1 should emit [AMP]act resync");
+                Assert(!ReadBool(sharedLua, "AMP.VRPanel.IsOpen()"), "VRPanel should close after action");
+                sharedLua.DoString("_MOCK.RunCommand('amp_vrpanel open'); assert(AMP.VRPanel.IsOpen())");
+                Assert(ReadStr(sharedLua, "AMP.VRPanel.GetStatus().lastMsg").Length <= 420, "VRPanel Page 1 message must stay <= 420 bytes");
+                sharedLua.DoString("AMP.VRPanel.SetPage(2); _MOCK.StepTime(0.05)");
+                Assert(ReadStr(sharedLua, "AMP.VRPanel.GetStatus().lastMsg").Length <= 420, "VRPanel Page 2 message must stay <= 420 bytes");
+                sharedLua.DoString("_MOCK.RunCommand('amp_unload')");
+                Assert(!ReadBool(sharedLua, "AMP.VRPanel.IsOpen()"), "VRPanel must close on amp_unload");
+            });
+
+            Check("Issue #2: Health station & crafting station sync (stations.lua) without locking out teammates", () =>
+            {
+                ResetLuaEnv(sharedLua, true, "a2_pistol");
+                sharedLua.DoString("_MOCK.StepTime(0.6)");
+                sharedLua.DoString(@"
+                    _MOCK.RunCommand('amp_cfg mp 1')
+                    _MOCK.RunCommand('amp_cfg role client')
+                    _MOCK.RunCommand('amp_cfg id 2')
+                    _HC = _MOCK.SpawnEntity('item_healthcharger', { targetname = 'hc1', origin = '120 0 40' })
+                    _CS = _MOCK.SpawnEntity('prop_hlvr_crafting_station', { targetname = 'cs1', origin = '240 0 40' })
+                    _PLUG = _MOCK.SpawnEntity('info_hlvr_holo_hacking_plug', { targetname = 'plug1', origin = '240 0 44' })
+                    AMP.Stations.HookMap()
+                    _MOCK.ClearLogs()
+                    _HC:FireOutput('OnHealingPlayerStart', _MOCK.player, _HC, '', 0)
+                    _MOCK.StepTime(0.05)
+                ");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.Contains("hc ") && l.EndsWith(" heal_start")), "Local heal start should emit hc heal_start");
+                sharedLua.DoString(@"
+                    _MOCK.ClearLogs()
+                    _MOCK.RunCommand('amp_w ~ 1 hc ' .. AMP.World.RefOf(_HC) .. ' heal_start')
+                    _MOCK.RunCommand('amp_w ~ 1 cs ' .. AMP.World.RefOf(_CS) .. ' open')
+                    _MOCK.StepTime(0.1)
+                ");
+                Assert(!ReadBool(sharedLua, "_HC._disabled == true"), "Remote heal_start must NEVER disable local health charger");
+                Assert(!ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.Contains("hc ")), "Remote hc replay must not echo back");
+            });
+
+            Check("Anti-softlock & Smart Pins (assist.lua): ClassifyPin, Unstuck HMD anchor shift, hl beacons", () =>
+            {
+                ResetLuaEnv(sharedLua, true, "a2_pistol");
+                sharedLua.DoString("_MOCK.StepTime(0.6)");
+                sharedLua.DoString(@"
+                    _MOCK.RunCommand('amp_cfg mp 1'); _MOCK.RunCommand('amp_cfg id 1')
+                    _RES = _MOCK.SpawnEntity('item_hlvr_crafting_currency_small', { targetname = 'r1', origin = '50 0 40' })
+                    _AMM = _MOCK.SpawnEntity('item_hlvr_clip_energygun', { targetname = 'a1', origin = '55 0 40' })
+                    _MED = _MOCK.SpawnEntity('item_healthvial', { targetname = 'm1', origin = '60 0 40' })
+                    _NPC = _MOCK.SpawnEntity('npc_combine_s', { targetname = 'e1', origin = '70 0 40' })
+                ");
+                Assert(ReadStr(sharedLua, "AMP.Assist.ClassifyPin(_RES)") == "resin", "Resin pin tag mismatch");
+                Assert(ReadStr(sharedLua, "AMP.Assist.ClassifyPin(_AMM)") == "ammo", "Ammo pin tag mismatch");
+                Assert(ReadStr(sharedLua, "AMP.Assist.ClassifyPin(_MED)") == "health", "Health pin tag mismatch");
+                Assert(ReadStr(sharedLua, "AMP.Assist.ClassifyPin(_NPC)") == "enemy", "Enemy pin tag mismatch");
+
+                sharedLua.DoString(@"
+                    _MOCK.player:SetOrigin(Vector(100, 200, 0))
+                    _MOCK.hmdAnchor:SetOrigin(Vector(100, 200, 0))
+                    _MOCK.ClearLogs()
+                    _MOCK.RunCommand('amp_unstuck')
+                    _MOCK.StepTime(0.05)
+                ");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w hl unstuck ")), "amp_unstuck must emit hl unstuck");
+                Assert(ReadNumber(sharedLua, "(_MOCK.hmdAnchor:GetOrigin() - _MOCK.player:GetOrigin()):Length()") < 0.5, "HMD anchor must shift with player on unstuck");
+            });
+
+            Check("L4D2 Co-op Downed/Revive/Team-Wipe & VR Physical Ammo Toss + Reload Guard (coop.lua)", () =>
+            {
+                ResetLuaEnv(sharedLua, true, "a2_pistol");
+                sharedLua.DoString("_MOCK.StepTime(0.6)");
+                sharedLua.DoString(@"
+                    _MOCK.RunCommand('amp_cfg mp 1'); _MOCK.RunCommand('amp_cfg role host'); _MOCK.RunCommand('amp_cfg id 1')
+                    _MOCK.RunCommand('amp_p 2 Alex')
+                    _MOCK.RunCommand('amp_s 2 a2_pistol 1.0 100 0 0 0 0 64 1 1')
+                    _MOCK.player:SetHealth(12)
+                    _MOCK.ClearLogs()
+                    _MOCK.FireGameEvent('player_hurt', { health = 12 })
+                    _MOCK.StepTime(0.05)
+                ");
+                Assert(ReadBool(sharedLua, "AMP.Coop.IsDowned()"), "hp<=15 must enter L4D2 downed state");
+                Assert(ReadStr(sharedLua, "_MOCK.player._damageFilter") == "amp_down_nodmg", "Downed player must apply amp_down_nodmg filter");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w cp down ")), "Downed must emit cp down");
+
+                // Remote teammate revives local player
+                sharedLua.DoString("_MOCK.ClearLogs(); _MOCK.RunCommand('amp_w ~ 2 cp rev 1 45'); _MOCK.StepTime(0.05)");
+                Assert(!ReadBool(sharedLua, "AMP.Coop.IsDowned()"), "cp rev must clear downed state");
+                Assert(ReadNumber(sharedLua, "_MOCK.player:GetHealth()") == 45, "cp rev must restore health to 45");
+                Assert(ReadStr(sharedLua, "_MOCK.player._damageFilter") == "", "cp rev must clear damage filter");
+
+                // Team wipe on host when both host and guest are downed >= 2s
+                sharedLua.DoString(@"
+                    _MOCK.player:SetHealth(10); _MOCK.FireGameEvent('player_hurt', { health = 10 })
+                    _MOCK.RunCommand('amp_w ~ 2 cp down 100 0 0')
+                    _MOCK.ClearLogs()
+                    for _ = 1, 6 do _MOCK.StepTime(0.5) end
+                ");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('coop_wipe')").Count >= 1, "All downed >= 2s must emit [AMP]coop_wipe");
+
+                // VR backpack clip toss + reload consume guard (must NOT toss when reloading pistol!)
+                sharedLua.DoString(@"
+                    AMP.Coop.Reset(); _MOCK.player:SetHealth(100)
+                    _CLIP1 = _MOCK.SpawnEntity('item_hlvr_clip_energygun', { targetname = 'c1', origin = '10 0 40' })
+                    _MOCK.ClearLogs()
+                    _MOCK.FireGameEvent('player_retrieved_backpack_clip', {})
+                    _MOCK.FireGameEvent('item_pickup', { entindex = _CLIP1:GetEntityIndex(), item = 'item_hlvr_clip_energygun', vr_tip_attachment = 1 })
+                    _MOCK.FireGameEvent('player_pistol_clip_inserted', {})
+                    _MOCK.FireGameEvent('item_released', { entindex = _CLIP1:GetEntityIndex(), item = 'item_hlvr_clip_energygun', vr_tip_attachment = 1 })
+                    _MOCK.StepTime(0.15)
+                ");
+                Assert(!ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w sp ")), "Pistol reload must NEVER emit phantom sp ammo toss");
+
+                sharedLua.DoString(@"
+                    for _ = 1, 3 do _MOCK.StepTime(0.2) end
+                    _CLIP2 = _MOCK.SpawnEntity('item_hlvr_clip_energygun', { targetname = 'c2', origin = '10 0 40' })
+                    _MOCK.ClearLogs()
+                    _MOCK.FireGameEvent('player_retrieved_backpack_clip', {})
+                    _MOCK.FireGameEvent('item_pickup', { entindex = _CLIP2:GetEntityIndex(), item = 'item_hlvr_clip_energygun', vr_tip_attachment = 1 })
+                    _MOCK.FireGameEvent('item_released', { entindex = _CLIP2:GetEntityIndex(), item = 'item_hlvr_clip_energygun', vr_tip_attachment = 1 })
+                    _MOCK.StepTime(0.15)
+                ");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w sp ") && l.Contains("item_hlvr_clip_energygun")), "Genuine VR backpack clip toss must emit sp");
+                Assert(ReadBool(sharedLua, "AMP.World.RefOf(_CLIP2):match('^=amp_sp_%d+_%d+@%-?%d+,%-?%d+,%-?%d+$') ~= nil"), "Shared item ref must match Wire.RefRx @x,y,z");
+
+                // Solo-host drop to 10 HP must NOT trigger TEAM WIPE!
+                ResetLuaEnv(sharedLua, true, "a2_pistol");
+                sharedLua.DoString("_MOCK.StepTime(0.6)");
+                sharedLua.DoString(@"
+                    _MOCK.RunCommand('amp_cfg mp 1'); _MOCK.RunCommand('amp_cfg role host'); _MOCK.RunCommand('amp_cfg id 1')
+                    _MOCK.player:SetHealth(10); _MOCK.ClearLogs()
+                    _MOCK.FireGameEvent('player_hurt', { health = 10 })
+                    for _ = 1, 6 do _MOCK.StepTime(0.5) end
+                ");
+                Assert(ReadNumber(sharedLua, "_MOCK.player._speedMod or 1") < 0.5, "Downed must apply player_speedmod < 0.5");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('coop_wipe')").Count == 0, "Solo host at 10 HP must NEVER trigger TEAM WIPE");
+            });
+
+            Check("Wave 2 QoL: VRPanel pitch, amp_talk [MIC] badge & heavy killfeed", () =>
+            {
+                ResetLuaEnv(sharedLua, true, "a2_pistol");
+                sharedLua.DoString("_MOCK.StepTime(0.6)");
+                sharedLua.DoString(@"
+                    _MOCK.RunCommand('amp_cfg mp 1'); _MOCK.RunCommand('amp_cfg role host'); _MOCK.RunCommand('amp_cfg id 1')
+                    _MOCK.RunCommand('amp_p 2 Mate')
+                    _MOCK.RunCommand('amp_s 2 a2_pistol 1.0 150 0 0 0 0 64 1 1')
+                    _MOCK.RunCommand('amp_talk 2 1')
+                    _MOCK.StepTime(0.1)
+                ");
+                Assert(ReadBool(sharedLua, "AMP.puppets[2].talking == true"), "amp_talk 2 1 must set pp.talking");
+                Assert(ReadStr(sharedLua, "AMP.puppets[2].tag._message").Contains("[MIC]"), "VR nametag should show [MIC] badge while speaking");
+                sharedLua.DoString("_MOCK.RunCommand('amp_talk 2 0'); _MOCK.StepTime(0.1)");
+                Assert(!ReadStr(sharedLua, "AMP.puppets[2].tag._message").Contains("[MIC]"), "VR nametag should clear [MIC] badge when silent");
+
+                sharedLua.DoString("_STR = _MOCK.SpawnEntity('npc_strider', { targetname = 'str1', origin = '200 0 0', health = 10 }); _MOCK.FireGameEvent('entity_killed', { entindex_killed = _STR:GetEntityIndex() })");
+                Assert(ReadBool(sharedLua, "AMP.feed and #AMP.feed > 0 and AMP.feed[#AMP.feed].text:find('Strider', 1, true) ~= nil"), "Strider kill should post squad callout");
+            });
+
+            Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>
+            {
+                Assert(Math.Abs(VoiceEngine.ComputeDistanceAttenuation(0) - 1.0) < 0.001, "d=0 attenuation must be 1");
+                Assert(Math.Abs(VoiceEngine.ComputeDistanceAttenuation(140) - 1.0) < 0.001, "d=140 attenuation must be 1");
+                Assert(VoiceEngine.ComputeDistanceAttenuation(500) > 0.2 && VoiceEngine.ComputeDistanceAttenuation(500) < 0.5, "d=500 attenuation out of range");
+                Assert(VoiceEngine.ComputeDistanceAttenuation(1600) == 0.0, "d=1600 attenuation must be 0");
+                var opus = new byte[] { 0x11, 0x22, 0x33, 0x44 };
+                var pkt = VoiceEngine.EncodePacket(3, 42, VoiceEngine.FlagRadio, opus, 0, opus.Length);
+                Assert(VoiceEngine.TryDecodePacket(pkt, out int sid, out ushort seq, out byte fl, out var dec)
+                    && sid == 3 && seq == 42 && fl == VoiceEngine.FlagRadio && dec.Length == 4 && dec[3] == 0x44,
+                    "VoiceEngine wire packet round-trip failed");
+            });
+
+            Check("All Lua modules & C# sources obey Lua 5.1 syntax & hygiene rules", () =>
+            {
+                var luaDir = Path.Combine(repoRoot, "mod", "game", "hlvr", "scripts", "vscripts", "alyxmp");
+                foreach (var f in Directory.GetFiles(luaDir, "*.lua"))
+                {
+                    var txt = File.ReadAllText(f);
+                    var fn = Path.GetFileName(f);
+                    Assert(!System.Text.RegularExpressions.Regex.IsMatch(txt, @"(^|\s)goto\s+\w+|::\w+::|\btable\.unpack\b"),
+                        $"{fn} uses Lua 5.2+ syntax (goto/label/table.unpack)");
+                }
+                foreach (var dir in new[] { Path.Combine(repoRoot, "src"), luaDir })
+                {
+                    foreach (var f in Directory.GetFiles(dir, "*.*", SearchOption.AllDirectories))
+                    {
+                        if (!f.EndsWith(".cs") && !f.EndsWith(".lua")) continue;
+                        var low = File.ReadAllText(f).ToLowerInvariant();
+                        Assert(!low.Contains("tier" + "1") && !low.Contains("tier" + "2"),
+                            $"Forbidden internal label found in {Path.GetFileName(f)}");
+                    }
+                }
             });
 
             totalSw.Stop();

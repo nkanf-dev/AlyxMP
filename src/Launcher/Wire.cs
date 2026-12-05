@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -41,6 +42,8 @@ namespace AlyxMP
                          //      so the join code and password never cross the network
         SaveRequest = 25,// C>H  -     a guest pressed Save in the in-game menu: the host saves (its world is everyone's)
         Hands = 26,      // C>H  handState ; H>C id \t handState  (VR left+right hand poses)
+        Voice = 27,      // C>H / H>C  [u16 senderId][u16 seq][u8 flags][opusBytes...]
+        VoiceControl = 28, // H>C / C>H  "udpPort\t<port>" UDP endpoint negotiation
     }
 
     /// <summary>
@@ -68,6 +71,7 @@ namespace AlyxMP
         public event Action<Connection, Msg, byte[]> Received;
         public event Action<Connection> Closed;
         public string Remote { get; }
+        public IPAddress RemoteAddress { get; }
         public object Tag { get; set; }
 
         public Connection(TcpClient client)
@@ -75,7 +79,9 @@ namespace AlyxMP
             tcp = client;
             tcp.NoDelay = true;
             stream = tcp.GetStream();
-            Remote = tcp.Client.RemoteEndPoint?.ToString() ?? "?";
+            var ep = tcp.Client.RemoteEndPoint as IPEndPoint;
+            RemoteAddress = ep?.Address;
+            Remote = ep?.ToString() ?? tcp.Client.RemoteEndPoint?.ToString() ?? "?";
         }
 
         public void Start()
@@ -227,6 +233,19 @@ namespace AlyxMP
         static readonly Regex RefRx = new Regex(@"^(=[A-Za-z0-9_\-.]{1,64}|[0-9a-f]{1,8}(?:#\d{1,6})?)@(-?\d{1,6}),(-?\d{1,6}),(-?\d{1,6})$");
         static readonly Regex OutputRx = new Regex(@"^On[A-Za-z0-9_]{1,48}$");
         static readonly Regex PinTagRx = new Regex(@"^[a-z0-9_]{1,16}$");
+        static readonly Regex HealthStationStateRx = new Regex(@"^(open|close|heal_start|heal_stop|vial)$");
+        static readonly Regex CraftStationStateRx = new Regex(@"^(open|close|busy|idle)$");
+        static readonly Regex HealthAssistStateRx = new Regex(@"^(low|down|ok|unstuck)$");
+        static readonly HashSet<string> ShareableSpawnClasses = new HashSet<string>
+        {
+            "item_hlvr_clip_energygun",
+            "item_hlvr_clip_shotgun_single",
+            "item_hlvr_clip_shotgun_multiple",
+            "item_hlvr_clip_rapidfire",
+            "item_healthvial",
+            "item_hlvr_grenade_frag",
+            "item_hlvr_grenade_xen",
+        };
         public const double MaxGuestDamage = 400;
 
         static bool Nums(string[] a, int from, int count, out double[] v)
@@ -291,6 +310,45 @@ namespace AlyxMP
                     if (a.Length != 5 || !Nums(a, 1, 3, out v) || !PinTagRx.IsMatch(a[4])) return null;
                     where = v;
                     return s;
+                case "hc":
+                    return a.Length == 3 && m.Success && HealthStationStateRx.IsMatch(a[2]) ? s : null;
+                case "cs":
+                    return a.Length == 3 && m.Success && CraftStationStateRx.IsMatch(a[2]) ? s : null;
+                case "hl":
+                    if (a.Length != 5 || !HealthAssistStateRx.IsMatch(a[1]) || !Nums(a, 2, 3, out v)) return null;
+                    where = v;
+                    return s;
+                case "cp":
+                    if (a.Length < 3) return null;
+                    switch (a[1])
+                    {
+                        case "hp":
+                            return a.Length == 3 && int.TryParse(a[2], NumberStyles.Integer, Inv, out var hp) && hp >= 0 && hp <= 100 ? s : null;
+                        case "down":
+                        case "dead":
+                            if (a.Length != 5 || !Nums(a, 2, 3, out v)) return null;
+                            where = v;
+                            return s;
+                        case "rev":
+                        case "heal":
+                            return a.Length == 4
+                                && int.TryParse(a[2], NumberStyles.Integer, Inv, out var tid) && tid >= 1 && tid <= 32
+                                && int.TryParse(a[3], NumberStyles.Integer, Inv, out var hv) && hv >= 1 && hv <= 100 ? s : null;
+                        case "barn":
+                            if (a.Length != 6 || (a[2] != "0" && a[2] != "1") || !Nums(a, 3, 3, out v)) return null;
+                            where = v;
+                            return s;
+                        default:
+                            return null;
+                    }
+                case "sp":
+                    if (a.Length != 12) return null;
+                    if (!int.TryParse(a[1], NumberStyles.Integer, Inv, out var seq) || seq < 1 || seq > 1000000) return null;
+                    if (!ShareableSpawnClasses.Contains(a[2])) return null;
+                    if (!Nums(a, 3, 9, out v)) return null;
+                    if (Math.Abs(v[6]) > 2000 || Math.Abs(v[7]) > 2000 || Math.Abs(v[8]) > 2000) return null;
+                    where = new[] { v[0], v[1], v[2] };
+                    return s;
             }
             return null;
         }
@@ -298,6 +356,7 @@ namespace AlyxMP
         /// <summary>The host's own enemy updates and audits; a guest only takes them from the host.</summary>
         public static bool HostOnlyWorld(string s)
         {
+            if (s.StartsWith("cp wipe ")) return true;
             var kind = s.Length > 2 && s[2] == ' ' ? s.Substring(0, 2) : "";
             return kind == "nh" || kind == "np" || kind == "ne" || kind == "na" || kind == "pa" || kind == "rg";
         }

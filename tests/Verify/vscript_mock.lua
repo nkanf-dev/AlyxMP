@@ -478,6 +478,7 @@ function CBaseEntity:GetCycle() return self._cycle or 0 end
 function CBaseEntity:SetGraphParameterFloat(k, v) self._graphParams[k] = v end
 function CBaseEntity:SetGraphParameterInt(k, v) self._graphParams[k] = v end
 function CBaseEntity:SetGraphParameterBool(k, v) self._graphParams[k] = v end
+function CBaseEntity:SetGraphParameterVector(k, v) self._graphParams[k] = v end
 function CBaseEntity:GetGraphParameter(k) return self._graphParams[k] end
 function CBaseEntity:ScriptLookupAttachment(name) return (self._attachments and self._attachments[name]) or 1 end
 function CBaseEntity:GetAttachmentOrigin(att)
@@ -723,6 +724,16 @@ function DoEntFireByInstanceHandle(ent, input, value, delay, activator, caller)
         end
     elseif input == "SetHealth" then
         ent:SetHealth(tonumber(value) or 0)
+    elseif input == "SetDamageFilter" then
+        ent._damageFilter = tostring(value or "")
+    elseif input == "SetMaxSpeed" then
+        ent._maxSpeed = tonumber(value) or 320
+    elseif input == "ModifySpeed" then
+        if _MOCK.player then _MOCK.player._speedMod = tonumber(value) or 1.0 end
+    elseif input == "EquipNow" then
+        if ent._kv and ent._kv.set_resin ~= nil and _MOCK.player then
+            _MOCK.player._resin = tonumber(ent._kv.set_resin) or _MOCK.player._resin
+        end
     elseif input == "SetCompletionValue" then
         ent._cycle = tonumber(value) or 0
     elseif input == "Disable" then

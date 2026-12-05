@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -23,7 +24,7 @@ namespace AlyxMP
         readonly Label shareLabel = Theme.Label("", Theme.UiBold, Theme.Accent);
         readonly Button copyButton = Theme.Button("Copy");
         readonly LinkLabel publicIpLink = new LinkLabel { Text = "show my public IP", AutoSize = true };
-        readonly TextBox joinBox = Theme.TextBox();
+        readonly ComboBox joinBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, BackColor = Theme.Field, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Font = Theme.Ui };
         readonly TextBox joinPwBox = Theme.TextBox();
         readonly Button joinButton = Theme.Button("JOIN", true);
         readonly CheckBox novrCheck = Theme.Check("Play without a VR headset (NoVR: mouse && keyboard)");
@@ -34,7 +35,18 @@ namespace AlyxMP
         readonly CheckBox zoneOutlinesCheck = Theme.Check("Show zone outlines");
         readonly CheckBox vrBodyCheck = Theme.Check("VR: show body + gloves");
         readonly NumericUpDown vrOpacityInput = new NumericUpDown { Minimum = 0, Maximum = 100, Increment = 5, Value = 100, BackColor = Theme.Field, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Ui };
-        readonly CheckBox shareResinCheck = Theme.Check("Share resin pickups");
+        readonly CheckBox shareResinCheck = Theme.Check("Share resin");
+        readonly CheckBox vrPanelCheck = Theme.Check("In-VR menu panel");
+        readonly CheckBox coopReviveCheck = Theme.Check("Co-op revive");
+        readonly CheckBox shareAmmoCheck = Theme.Check("VR ammo tossing");
+        readonly CheckBox voiceEnableCheck = Theme.Check("Positional voice");
+        readonly CheckBox voiceMuteCheck = Theme.Check("Mute");
+        readonly CheckBox voicePosCheck = Theme.Check("3D spatial");
+        readonly CheckBox voicePttCheck = Theme.Check("PTT (V)");
+        readonly Button voiceTestBtn = Theme.Button("Test");
+        readonly NumericUpDown voiceVolInput = new NumericUpDown { Minimum = 0, Maximum = 200, Increment = 10, Value = 100, BackColor = Theme.Field, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Ui };
+        readonly ComboBox voiceMicCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Field, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Font = Theme.Ui };
+        readonly Button consoleButton = Theme.Button("CONSOLE");
         readonly Button launchButton = Theme.Button("LAUNCH HALF-LIFE: ALYX", true);
         readonly Button resyncButton = Theme.Button("RESYNC MY WORLD");
         readonly Button leaveButton = Theme.Button("LEAVE SESSION");
@@ -51,10 +63,14 @@ namespace AlyxMP
         readonly Label updateLabel = Theme.Label("", Theme.UiBold, Theme.Accent);
         readonly Button updateButton = Theme.Button("UPDATE", true);
         readonly LinkLabel updatesLink = new LinkLabel { Text = "update log", AutoSize = true };
+        Label versionLabel;
 
         readonly StartupAction startup;
         readonly ChatOverlay chatOverlay;
         readonly MenuKeys menuKeys;
+        readonly VoiceEngine voice = new VoiceEngine();
+        readonly MpConsoleForm consoleForm = new MpConsoleForm();
+        readonly ConcurrentDictionary<int, bool> speakingMap = new ConcurrentDictionary<int, bool>();
         int mappedPort;
         string shareAddress;
         string joinCode;
@@ -85,15 +101,51 @@ namespace AlyxMP
             StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
+            PopulateVoiceDevices();
             BuildLayout();
-            Theme.ScaleLayout(this, new Size(900, 750));
+            Theme.ScaleLayout(this, new Size(900, 776));
+            updatesLink.Location = new Point(versionLabel.Right + Theme.Px(6), versionLabel.Top);
             foreach (ColumnHeader col in playerList.Columns) col.Width = Theme.Px(col.Width);
             LoadSettings();
 
+            session.AttachVoice(voice);
+            voice.ApplyConfig(settings.ToVoiceConfig());
+            voice.Log = msg => Ui(() => AddLog(msg, Theme.Text));
+            voice.LevelChanged = lvl => consoleForm.SetMicLevel(lvl);
+            voice.SpeakingChanged = (id, spk) =>
+            {
+                speakingMap[id] = spk;
+                if (session.Active) session.NotifySpeaking(id == 0 ? session.MyId : id, spk);
+            };
+            voice.StatusChanged = () => Ui(RefreshState);
+
             game.Log += msg => Ui(() => AddLog(msg, Theme.Muted));
             session.Log += msg => Ui(() => AddLog(msg, Theme.Text));
-            session.Chat += (name, text) => Ui(() => Theme.AppendLine(chatBox, $"{name}: {text}", Theme.Text));
+            session.Chat += (name, text) => Ui(() =>
+            {
+                Theme.AppendLine(chatBox, $"{name}: {text}", Theme.Text);
+                consoleForm.AppendLog($"[CHAT] {name}: {text}", ConsoleCategory.Game);
+            });
             session.Changed += () => Ui(RefreshState);
+
+            consoleForm.ActionRequested += act => Ui(() =>
+            {
+                switch (act)
+                {
+                    case "resync": session.Resync(); break;
+                    case "save": session.SaveGame(); break;
+                    case "checkpoint": session.SendChat("/checkpoint"); break;
+                    case "unstuck": game.Send("amp_unstuck"); break;
+                    case "voicemute": ToggleVoiceMute(); break;
+                }
+            });
+            consoleForm.SlashCommandSubmitted += cmd => session.SendChat(cmd);
+            consoleForm.RawConsoleCommandSubmitted += cmd => game.Send(cmd);
+            consoleForm.ExtraDiagnosticsProvider = () =>
+                $"Voice UDP tx/rx={voice.PacketsSentUdp}/{voice.PacketsReceivedUdp}, " +
+                $"TCP tx/rx={voice.PacketsSentTcp}/{voice.PacketsReceivedTcp}, " +
+                $"Lost/FEC={voice.PacketsLost}, In='{voice.ActiveInputName}', Out='{voice.ActiveOutputName}'";
+
             refresh.Tick += (s, e) => RefreshState();
             refresh.Start();
             chatOverlay = new ChatOverlay(text => session.SendChat(text), () => session.Active);
@@ -105,6 +157,7 @@ namespace AlyxMP
                 if (settings.SetFromGame(key, value))
                 {
                     SyncOptionChecks();
+                    if (key == "vrmute") voice.SetMuted(settings.VoiceMuted);
                     if (key == "autoreload") OnSettingChanged(key);
                 }
             });
@@ -116,6 +169,9 @@ namespace AlyxMP
                     case "save": session.SaveGame(); break;
                     case "syncall":
                     case "resync": session.Resync(); break;
+                    case "unstuck": game.Send("amp_unstuck"); break;
+                    case "tphost": session.SendChat("/tp host"); break;
+                    case "voicemute": ToggleVoiceMute(); break;
                     case "stophost":
                     case "leave": if (session.Active) LeaveSession(); break;
                 }
@@ -183,9 +239,8 @@ namespace AlyxMP
         {
             var title = Theme.Label("ALYX MULTIPLAYER", Theme.Title, Theme.Accent);
             title.Location = new Point(18, 10);
-            var version = Theme.Label("v" + ModFiles.Label, Theme.Ui, Theme.Muted);
-            version.Location = new Point(400, 32);
-            updatesLink.Location = new Point(version.Left + version.PreferredWidth + 6, 32);
+            versionLabel = Theme.Label("v" + ModFiles.Label, Theme.Ui, Theme.Muted);
+            versionLabel.Location = new Point(400, 32);
             StyleLink(updatesLink);
             updatesLink.LinkClicked += (s, e) => ShowUpdates();
             Controls.Add(updatesLink);
@@ -209,30 +264,32 @@ namespace AlyxMP
             gameStatus.Location = new Point(22, 58);
             modStatus.Location = new Point(300, 58);
             sessionStatus.Location = new Point(520, 58);
-            Controls.AddRange(new Control[] { title, version, gameStatus, modStatus, sessionStatus });
+            Controls.AddRange(new Control[] { title, versionLabel, gameStatus, modStatus, sessionStatus });
 
             var nameLabel = Theme.Label("YOUR NAME", Theme.Header, Theme.Accent);
-            nameLabel.Location = new Point(20, 92);
-            nameBox.SetBounds(110, 89, 200, 22);
+            nameLabel.Location = new Point(20, 90);
+            nameBox.SetBounds(110, 87, 210, 22);
             nameBox.MaxLength = 20;
-            Controls.AddRange(new Control[] { nameLabel, nameBox });
+            consoleButton.SetBounds(330, 84, 100, 27);
+            consoleButton.Click += (s, e) => OpenConsole();
+            Controls.AddRange(new Control[] { nameLabel, nameBox, consoleButton });
 
             // host
-            var host = Theme.Section("Host a game", new Rectangle(20, 122, 410, 186));
+            var host = Theme.Section("Host a game", new Rectangle(20, 118, 410, 174));
             var portLabel = Theme.Label("Port");
-            portLabel.Location = new Point(14, 34);
-            portBox.SetBounds(50, 31, 64, 22);
+            portLabel.Location = new Point(14, 32);
+            portBox.SetBounds(50, 29, 64, 22);
             var pwLabel = Theme.Label("Password (optional)");
-            pwLabel.Location = new Point(130, 34);
-            hostPwBox.SetBounds(250, 31, 146, 22);
-            upnpCheck.Location = new Point(14, 62);
-            hostButton.SetBounds(14, 88, 382, 34);
+            pwLabel.Location = new Point(130, 32);
+            hostPwBox.SetBounds(250, 29, 146, 22);
+            upnpCheck.Location = new Point(14, 58);
+            hostButton.SetBounds(14, 83, 382, 32);
             hostButton.Click += (s, e) => ToggleHost();
-            shareLabel.Location = new Point(14, 132);
-            copyButton.SetBounds(330, 152, 66, 24);
+            shareLabel.Location = new Point(14, 123);
+            copyButton.SetBounds(330, 142, 66, 24);
             copyButton.Visible = false;
             copyButton.Click += (s, e) => { if (shareAddress != null) Clipboard.SetText(shareAddress); };
-            publicIpLink.Location = new Point(14, 157);
+            publicIpLink.Location = new Point(14, 146);
             StyleLink(publicIpLink);
             publicIpLink.Visible = false;
             publicIpLink.LinkClicked += (s, e) => ShowPublicIp();
@@ -240,55 +297,82 @@ namespace AlyxMP
             Controls.Add(host);
 
             // join
-            var join = Theme.Section("Join a game", new Rectangle(20, 316, 410, 104));
+            var join = Theme.Section("Join a game", new Rectangle(20, 298, 410, 96));
             var addrLabel = Theme.Label("Address");
-            addrLabel.Location = new Point(14, 34);
-            joinBox.SetBounds(80, 31, 316, 22);
+            addrLabel.Location = new Point(14, 30);
+            joinBox.SetBounds(80, 27, 316, 22);
             var jpwLabel = Theme.Label("Password");
-            jpwLabel.Location = new Point(14, 66);
-            joinPwBox.SetBounds(80, 63, 150, 22);
-            joinButton.SetBounds(246, 60, 150, 32);
+            jpwLabel.Location = new Point(14, 60);
+            joinPwBox.SetBounds(80, 57, 150, 22);
+            joinButton.SetBounds(246, 54, 150, 30);
             joinButton.Click += (s, e) => DoJoin();
             joinBox.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoJoin(); } };
             join.Controls.AddRange(new Control[] { addrLabel, joinBox, jpwLabel, joinPwBox, joinButton });
             Controls.Add(join);
 
-            // game
-            var gameBox = Theme.Section("Game", new Rectangle(20, 428, 410, 302));
-            novrCheck.Location = new Point(14, 32);
-            windowedCheck.Location = new Point(14, 56);
-            launchButton.SetBounds(14, 80, 382, 38);
+            // game + voice
+            var gameBox = Theme.Section("Game & Co-op", new Rectangle(20, 400, 410, 360));
+            novrCheck.Location = new Point(14, 28);
+            windowedCheck.Location = new Point(14, 50);
+            launchButton.SetBounds(14, 74, 382, 34);
             launchButton.Click += (s, e) => LaunchGame();
-            resyncButton.SetBounds(14, 126, 186, 30);
+            resyncButton.SetBounds(14, 114, 186, 28);
             resyncButton.Click += (s, e) => session.Resync();
-            leaveButton.SetBounds(210, 126, 186, 30);
+            leaveButton.SetBounds(210, 114, 186, 28);
             leaveButton.Click += (s, e) => LeaveSession();
-            var hint = Theme.Label("Resync loads the host's latest save if your world got out of step.", Theme.Ui, Theme.Muted);
-            hint.Location = new Point(14, 166);
-            nameTagsCheck.Location = new Point(14, 192);
-            playerListCheck.Location = new Point(226, 192);
-            chatFeedCheck.Location = new Point(14, 216);
-            zoneOutlinesCheck.Location = new Point(226, 216);
-            vrBodyCheck.Location = new Point(14, 240);
-            shareResinCheck.Location = new Point(226, 240);
-            var vrOpacityLabel = Theme.Label("VR body opacity");
-            vrOpacityLabel.Location = new Point(14, 268);
-            vrOpacityInput.SetBounds(126, 265, 62, 22);
-            var vrPctLabel = Theme.Label("%  (100% = solid)", Theme.Ui, Theme.Muted);
-            vrPctLabel.Location = new Point(194, 268);
+            nameTagsCheck.Location = new Point(14, 150);
+            playerListCheck.Location = new Point(220, 150);
+            chatFeedCheck.Location = new Point(14, 173);
+            zoneOutlinesCheck.Location = new Point(220, 173);
+            vrBodyCheck.Location = new Point(14, 196);
+            shareResinCheck.Location = new Point(220, 196);
+            vrPanelCheck.Location = new Point(14, 219);
+            coopReviveCheck.Location = new Point(220, 219);
+            var vrOpacityLabel = Theme.Label("Body %");
+            vrOpacityLabel.Location = new Point(14, 245);
+            vrOpacityInput.SetBounds(72, 242, 56, 22);
+            shareAmmoCheck.Location = new Point(220, 242);
+
+            voiceEnableCheck.Location = new Point(14, 274);
+            voiceMuteCheck.Location = new Point(148, 274);
+            voicePosCheck.Location = new Point(218, 274);
+            voiceTestBtn.SetBounds(328, 272, 68, 23);
+            voiceTestBtn.Click += (s, e) =>
+            {
+                voice.LoopbackTest = !voice.LoopbackTest;
+                voiceTestBtn.Text = voice.LoopbackTest ? "Stop" : "Test";
+                if (voice.LoopbackTest) AddLog("Voice loopback active - speak to test your mic.", Theme.Muted);
+            };
+            voicePttCheck.Location = new Point(14, 300);
+            var voiceVolLabel = Theme.Label("Vol");
+            voiceVolLabel.Location = new Point(104, 303);
+            voiceVolInput.SetBounds(132, 300, 54, 22);
+            var voiceMicLabel = Theme.Label("Mic");
+            voiceMicLabel.Location = new Point(194, 303);
+            voiceMicCombo.SetBounds(224, 299, 172, 23);
+            var voiceHint = Theme.Label("48 kHz Opus voice (UDP + TCP fallback); off = zero overhead.", Theme.Ui, Theme.Muted);
+            voiceHint.Location = new Point(14, 330);
+
             vrOpacityInput.ValueChanged += (s, e) => { if (!loadingSettings) { SaveSettings(); session.ApplyPrefs(); } };
-            foreach (var cb in new[] { nameTagsCheck, playerListCheck, chatFeedCheck, zoneOutlinesCheck, vrBodyCheck, shareResinCheck })
+            foreach (var cb in new[] { nameTagsCheck, playerListCheck, chatFeedCheck, zoneOutlinesCheck, vrBodyCheck, shareResinCheck, vrPanelCheck, coopReviveCheck, shareAmmoCheck })
                 cb.CheckedChanged += (s, e) => { if (!loadingSettings) { vrOpacityInput.Enabled = vrBodyCheck.Checked; SaveSettings(); session.ApplyPrefs(); } };
+            foreach (var cb in new[] { voiceEnableCheck, voiceMuteCheck, voicePosCheck, voicePttCheck })
+                cb.CheckedChanged += (s, e) => { if (!loadingSettings) ApplyVoiceUi(); };
+            voiceVolInput.ValueChanged += (s, e) => { if (!loadingSettings) ApplyVoiceUi(); };
+            voiceMicCombo.SelectedIndexChanged += (s, e) => { if (!loadingSettings) ApplyVoiceUi(); };
+
             gameBox.Controls.AddRange(new Control[]
             {
-                novrCheck, windowedCheck, launchButton, resyncButton, leaveButton, hint,
+                novrCheck, windowedCheck, launchButton, resyncButton, leaveButton,
                 nameTagsCheck, playerListCheck, chatFeedCheck, zoneOutlinesCheck, vrBodyCheck, shareResinCheck,
-                vrOpacityLabel, vrOpacityInput, vrPctLabel,
+                vrPanelCheck, coopReviveCheck, vrOpacityLabel, vrOpacityInput, shareAmmoCheck,
+                voiceEnableCheck, voiceMuteCheck, voicePosCheck, voiceTestBtn, voicePttCheck, voiceVolLabel, voiceVolInput,
+                voiceMicLabel, voiceMicCombo, voiceHint,
             });
             Controls.Add(gameBox);
 
             // players
-            var playersBox = Theme.Section("Players", new Rectangle(450, 92, 430, 170));
+            var playersBox = Theme.Section("Players", new Rectangle(450, 90, 430, 170));
             playerList.SetBounds(10, 26, 410, 134);
             playerList.View = View.Details;
             playerList.FullRowSelect = true;
@@ -328,8 +412,8 @@ namespace AlyxMP
             Controls.Add(chat);
 
             // log
-            var log = Theme.Section("Log", new Rectangle(450, 450, 430, 280));
-            logBox.SetBounds(10, 26, 410, 244);
+            var log = Theme.Section("Log", new Rectangle(450, 450, 430, 310));
+            logBox.SetBounds(10, 26, 410, 274);
             log.Controls.Add(logBox);
             Controls.Add(log);
         }
@@ -347,6 +431,7 @@ namespace AlyxMP
             nameBox.Text = settings.Name;
             portBox.Text = settings.Port.ToString();
             upnpCheck.Checked = settings.Upnp;
+            RefreshRecentJoins();
             joinBox.Text = settings.JoinAddress;
             novrCheck.Checked = settings.NoVR;
             windowedCheck.Checked = settings.Windowed;
@@ -365,7 +450,74 @@ namespace AlyxMP
             vrOpacityInput.Value = Math.Max(0, Math.Min(100, settings.VrBodyOpacity));
             vrOpacityInput.Enabled = settings.VrBody;
             shareResinCheck.Checked = settings.ShareResin;
+            vrPanelCheck.Checked = settings.VrPanel;
+            coopReviveCheck.Checked = settings.CoopRevive;
+            shareAmmoCheck.Checked = settings.ShareAmmo;
+            voiceEnableCheck.Checked = settings.VoiceEnabled;
+            voiceMuteCheck.Checked = settings.VoiceMuted;
+            voicePosCheck.Checked = settings.VoicePositional;
+            voicePttCheck.Checked = settings.VoicePtt;
+            voiceVolInput.Value = Math.Max(0, Math.Min(200, settings.VoiceVolume));
+            int micIdx = settings.VoiceInputDevice + 1;
+            if (micIdx >= 0 && micIdx < voiceMicCombo.Items.Count) voiceMicCombo.SelectedIndex = micIdx;
+            UpdateVoiceControlEnable();
             loadingSettings = false;
+        }
+
+        void PopulateVoiceDevices()
+        {
+            voiceMicCombo.Items.Clear();
+            voiceMicCombo.Items.Add("Default mic");
+            foreach (var d in VoiceEngine.GetInputDevices()) voiceMicCombo.Items.Add(d);
+            voiceMicCombo.SelectedIndex = 0;
+        }
+
+        void UpdateVoiceControlEnable()
+        {
+            bool on = voiceEnableCheck.Checked;
+            voiceMuteCheck.Enabled = on;
+            voicePosCheck.Enabled = on;
+            voicePttCheck.Enabled = on;
+            voiceVolInput.Enabled = on;
+            voiceMicCombo.Enabled = on;
+            voiceTestBtn.Enabled = on;
+            if (!on && voice.LoopbackTest)
+            {
+                voice.LoopbackTest = false;
+                voiceTestBtn.Text = "Test";
+            }
+        }
+
+        void RefreshRecentJoins()
+        {
+            var cur = joinBox.Text;
+            joinBox.Items.Clear();
+            foreach (var j in settings.RecentJoins) joinBox.Items.Add(j);
+            joinBox.Text = cur;
+        }
+
+        void ApplyVoiceUi()
+        {
+            UpdateVoiceControlEnable();
+            SaveSettings();
+            voice.ApplyConfig(settings.ToVoiceConfig());
+            session.ApplyPrefs();
+        }
+
+        void ToggleVoiceMute()
+        {
+            settings.VoiceMuted = !settings.VoiceMuted;
+            settings.Save();
+            SyncOptionChecks();
+            voice.SetMuted(settings.VoiceMuted);
+            session.ApplyPrefs();
+        }
+
+        void OpenConsole()
+        {
+            if (!consoleForm.Visible) consoleForm.Show(this);
+            else consoleForm.BringToFront();
+            consoleForm.FocusInput();
         }
 
         void SaveSettings()
@@ -383,6 +535,15 @@ namespace AlyxMP
             settings.VrBody = vrBodyCheck.Checked;
             settings.VrBodyOpacity = (int)vrOpacityInput.Value;
             settings.ShareResin = shareResinCheck.Checked;
+            settings.VrPanel = vrPanelCheck.Checked;
+            settings.CoopRevive = coopReviveCheck.Checked;
+            settings.ShareAmmo = shareAmmoCheck.Checked;
+            settings.VoiceEnabled = voiceEnableCheck.Checked;
+            settings.VoiceMuted = voiceMuteCheck.Checked;
+            settings.VoicePositional = voicePosCheck.Checked;
+            settings.VoicePtt = voicePttCheck.Checked;
+            settings.VoiceVolume = (int)voiceVolInput.Value;
+            settings.VoiceInputDevice = voiceMicCombo.SelectedIndex - 1;
             settings.Save();
         }
 
@@ -482,6 +643,8 @@ namespace AlyxMP
                 return;
             }
             SaveSettings();
+            settings.RecordRecentJoin(joinBox.Text);
+            RefreshRecentJoins();
             session.Join(nameBox.Text, joinBox.Text, joinPwBox.Text);
             if (!GamePaths.GameRunning() && !suppressAutoLaunch) LaunchGame();
         }
@@ -708,6 +871,32 @@ namespace AlyxMP
                 }
                 playerList.EndUpdate();
             }
+
+            consoleForm.UpdateTelemetry(new ConsoleTelemetry
+            {
+                Role = !session.Active ? "IDLE" : session.IsHost ? "HOST" : "CLIENT",
+                Map = game.Map ?? "-",
+                Proto = Session.Proto,
+                SessionActive = session.Active,
+                IsHost = session.IsHost,
+                GameConnected = game.Connected,
+                VoiceState = voice.TransportLabel,
+                VoiceEnabled = voice.Enabled,
+                VoiceMuted = voice.Muted,
+                MicLevel = voice.LastMicLevel,
+                VadThreshold = voice.VadThreshold,
+                VoiceDiagSummary = $"UDP={voice.LocalUdpPort} Br={voice.Bitrate / 1000}kbps",
+                Players = rows.Select(p => new ConsolePlayerInfo
+                {
+                    Id = p.Id,
+                    Name = p.Name,
+                    Map = p.Map,
+                    PingMs = p.Ping,
+                    IsYou = p.IsYou,
+                    IsHost = p.IsHost,
+                    IsSpeaking = speakingMap.TryGetValue(p.Id, out var spk) && spk,
+                }).ToList(),
+            });
         }
 
         static bool SameRow(ListViewItem item, PlayerView p) =>
@@ -726,6 +915,7 @@ namespace AlyxMP
         {
             var line = DateTime.Now.ToString("HH:mm:ss  ") + text;
             Theme.AppendLine(logBox, line, color);
+            consoleForm.AppendLog(line);
             if (string.IsNullOrEmpty(DevLog)) return;
             try { System.IO.File.AppendAllText(DevLog, line + Environment.NewLine); } catch (Exception) { }
         }
@@ -741,7 +931,11 @@ namespace AlyxMP
             SaveSettings();
             refresh.Stop();
             LeaveSession();
+            voice.Dispose();
             session.Dispose();
+            consoleForm.HideOnUserClose = false;
+            consoleForm.Close();
+            consoleForm.Dispose();
             chatOverlay.Dispose();
             menuKeys.Dispose();
             base.OnFormClosing(e);

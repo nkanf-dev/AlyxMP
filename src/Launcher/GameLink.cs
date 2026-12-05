@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -61,10 +62,12 @@ namespace AlyxMP
         public event Action<string> World;            // world-sync payload from the in-game mod
         public event Action<bool> Menu;               // the in-game settings menu opened / closed
         public event Action<string, string> Setting;  // a switch in that menu was flipped: amp_cfg key, value
-        public event Action<string> MenuAction;       // an action button in that menu: save, syncall, resync, stophost, leave
+        public event Action<string> MenuAction;       // an action button in that menu
         public event Action<string> Desync;           // the mod found our world drifted from the host's (why)
+        public event Action CoopWipe;                 // host detected all teammates downed/dead
+        public event Action CoopDead;                 // local player bled out / died cleanly under co-op revive
 
-        static readonly string[] MenuActions = { "save", "syncall", "resync", "stophost", "leave" };
+        static readonly string[] MenuActions = { "save", "syncall", "resync", "stophost", "leave", "unstuck", "tphost", "voicemute" };
 
         readonly string hla;
         readonly VConClient vcon;
@@ -91,6 +94,7 @@ namespace AlyxMP
                 ModReady = false;
                 if (up) vcon.Send("amp_hello");
                 Log?.Invoke(up ? "Connected to the game." : "Lost connection to the game.");
+                if (!up) CheckRecentCrashDump();
                 StatusChanged?.Invoke();
             };
         }
@@ -190,6 +194,12 @@ namespace AlyxMP
                 case "died":
                     Died?.Invoke();
                     break;
+                case "coop_wipe":
+                    CoopWipe?.Invoke();
+                    break;
+                case "coop_dead":
+                    CoopDead?.Invoke();
+                    break;
                 case "chl":
                 case "going":
                     Transition?.Invoke();
@@ -217,6 +227,24 @@ namespace AlyxMP
         }
 
         /// <summary>The game is running without our Lua (fresh install, or the map loaded before the hook existed).</summary>
+        void CheckRecentCrashDump()
+        {
+            try
+            {
+                if (GamePaths.GameRunning()) return;
+                var bin = Path.Combine(hla, "game", "bin", "win64");
+                if (!Directory.Exists(bin)) return;
+                var cutoff = DateTime.UtcNow.AddSeconds(-30);
+                var newest = new DirectoryInfo(bin).GetFiles("*.mdmp")
+                    .Where(f => f.LastWriteTimeUtc >= cutoff)
+                    .OrderByDescending(f => f.LastWriteTimeUtc)
+                    .FirstOrDefault();
+                if (newest != null)
+                    Log?.Invoke($"[diag] hlvr.exe exited with crash dump: {newest.Name} ({newest.Length / 1024} KB)");
+            }
+            catch (Exception) { }
+        }
+
         void RepairMod()
         {
             if ((DateTime.UtcNow - lastRepair).TotalSeconds < 10) return;
