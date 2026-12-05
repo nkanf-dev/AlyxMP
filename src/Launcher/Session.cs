@@ -1458,6 +1458,14 @@ namespace AlyxMP
                         rp.CoopState = rp.HealthPct < 75 ? "low" : "ok";
                     }
                     break;
+                case "heal":
+                    if (a.Length >= 4 && int.TryParse(a[2], out var htid) && players.TryGetValue(htid, out var hrp)
+                        && int.TryParse(a[3], out var hamt))
+                    {
+                        hrp.HealthPct = Math.Max(1, Math.Min(100, hrp.HealthPct + hamt));
+                        if (hrp.HealthPct > 15) hrp.CoopState = hrp.HealthPct < 75 ? "low" : "ok";
+                    }
+                    break;
             }
         }
 

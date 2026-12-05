@@ -298,6 +298,20 @@ namespace AlyxMP
             return list;
         }
 
+        public static int ResolveDeviceIndex(IReadOnlyList<string> devices, int fallbackIndex, string savedName)
+        {
+            if (!string.IsNullOrEmpty(savedName) && devices != null)
+            {
+                for (int i = 0; i < devices.Count; i++)
+                    if (string.Equals(devices[i], savedName, StringComparison.OrdinalIgnoreCase)) return i;
+                for (int i = 0; i < devices.Count; i++)
+                    if (devices[i].StartsWith(savedName, StringComparison.OrdinalIgnoreCase)
+                        || savedName.StartsWith(devices[i], StringComparison.OrdinalIgnoreCase)) return i;
+            }
+            if (devices != null && fallbackIndex >= 0 && fallbackIndex < devices.Count) return fallbackIndex;
+            return -1;
+        }
+
         public static IReadOnlyList<string> GetOutputDevices()
         {
             var list = new List<string>();

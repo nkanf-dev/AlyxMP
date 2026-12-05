@@ -108,8 +108,9 @@ namespace AlyxMP
         {
             outCombo.Items.Clear();
             outCombo.Items.Add("Default output");
-            foreach (var d in VoiceEngine.GetOutputDevices()) outCombo.Items.Add(d);
-            int oi = settings.VoiceOutputDevice + 1;
+            var outDevs = VoiceEngine.GetOutputDevices();
+            foreach (var d in outDevs) outCombo.Items.Add(d);
+            int oi = VoiceEngine.ResolveDeviceIndex(outDevs, settings.VoiceOutputDevice, settings.VoiceOutputName) + 1;
             outCombo.SelectedIndex = (oi >= 0 && oi < outCombo.Items.Count) ? oi : 0;
 
             pttCombo.Items.Clear();
@@ -139,6 +140,7 @@ namespace AlyxMP
         void SaveValues()
         {
             settings.VoiceOutputDevice = outCombo.SelectedIndex - 1;
+            settings.VoiceOutputName = outCombo.SelectedIndex > 0 ? (outCombo.SelectedItem as string ?? "") : "";
             if (pttCombo.SelectedIndex >= 0 && pttCombo.SelectedIndex < PttKeys.Length)
                 settings.VoicePttKey = PttKeys[pttCombo.SelectedIndex].vk;
             settings.VoiceVad = (int)vadInput.Value;

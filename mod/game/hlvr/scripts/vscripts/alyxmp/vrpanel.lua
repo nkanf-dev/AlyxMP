@@ -718,8 +718,14 @@ M.BuildHtml = buildPanelHtml
 
 local function buildWristStripHtml()
     local muteOn = isToggleOn(M.ROWS[12])
-    local micTag = muteOn and "<span class='w'>[MUTED]</span>" or "<span class='g'>[MIC]</span>"
-    local top = "<span class='h'>ALYX MP</span> <span class='m'>" .. roleTag() .. " " .. tostring(playerCount()) .. "P</span> " .. micTag
+    local anyDown = false
+    if S.A and S.A.Coop and S.A.Coop.IsRemoteDown and S.A.puppets then
+        for id in pairs(S.A.puppets) do
+            if S.A.Coop.IsRemoteDown(id) then anyDown = true break end
+        end
+    end
+    local tag = anyDown and "<span class='w'>[DOWN!]</span>" or (muteOn and "<span class='w'>[MUTED]</span>" or "<span class='g'>[MIC]</span>")
+    local top = "<span class='h'>ALYX MP</span> <span class='m'>" .. roleTag() .. " " .. tostring(playerCount()) .. "P</span> " .. tag
     local hint = "<span class='f'>Trigger or Look Again: Open</span>"
     return top .. "<br>" .. hint
 end

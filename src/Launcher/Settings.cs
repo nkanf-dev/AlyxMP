@@ -51,6 +51,8 @@ namespace AlyxMP
         public int VoiceBitrate = 28000;        // 12000..64000 bps
         public int VoiceInputDevice = -1;
         public int VoiceOutputDevice = -1;
+        public string VoiceInputName = "";
+        public string VoiceOutputName = "";
 
         public int VrBodyAlpha => (int)Math.Round(Math.Max(0, Math.Min(100, VrBodyOpacity)) * 255.0 / 100.0);
 
@@ -66,8 +68,8 @@ namespace AlyxMP
             OutputVolume = Math.Max(0f, Math.Min(2f, VoiceVolume / 100f)),
             MicGain = Math.Max(0.2f, Math.Min(4f, VoiceMicGain / 100f)),
             Bitrate = Math.Max(12000, Math.Min(64000, VoiceBitrate)),
-            InputDeviceIndex = VoiceInputDevice,
-            OutputDeviceIndex = VoiceOutputDevice,
+            InputDeviceIndex = VoiceEngine.ResolveDeviceIndex(VoiceEngine.GetInputDevices(), VoiceInputDevice, VoiceInputName),
+            OutputDeviceIndex = VoiceEngine.ResolveDeviceIndex(VoiceEngine.GetOutputDevices(), VoiceOutputDevice, VoiceOutputName),
         };
 
         public static Settings Load()
@@ -127,6 +129,8 @@ namespace AlyxMP
                 if (d.TryGetValue("voicebitrate", out v) && int.TryParse(v, out var br)) s.VoiceBitrate = Math.Max(12000, Math.Min(64000, br));
                 if (d.TryGetValue("voicein", out v) && int.TryParse(v, out var vi)) s.VoiceInputDevice = vi;
                 if (d.TryGetValue("voiceout", out v) && int.TryParse(v, out var vo)) s.VoiceOutputDevice = vo;
+                if (d.TryGetValue("voiceinname", out v)) s.VoiceInputName = v;
+                if (d.TryGetValue("voiceoutname", out v)) s.VoiceOutputName = v;
             }
             catch (Exception) { }
             return s;
@@ -231,6 +235,8 @@ namespace AlyxMP
                     "voicebitrate=" + VoiceBitrate,
                     "voicein=" + VoiceInputDevice,
                     "voiceout=" + VoiceOutputDevice,
+                    "voiceinname=" + (VoiceInputName ?? ""),
+                    "voiceoutname=" + (VoiceOutputName ?? ""),
                 });
             }
             catch (Exception) { }

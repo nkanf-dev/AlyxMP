@@ -228,7 +228,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.10.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.11.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -914,6 +914,10 @@ namespace AlyxMP.Verify
                 Assert(VoiceEngine.TryDecodePacket(pkt, out int sid, out ushort seq, out byte fl, out var dec)
                     && sid == 3 && seq == 42 && fl == VoiceEngine.FlagRadio && dec.Length == 4 && dec[3] == 0x44,
                     "VoiceEngine wire packet round-trip failed");
+                var devs = new[] { "Speakers (Realtek)", "Index HMD (Valve VR Audio)", "Headphones (USB)" };
+                Assert(VoiceEngine.ResolveDeviceIndex(devs, 0, "Index HMD") == 1, "Device name match failed after USB reorder");
+                Assert(VoiceEngine.ResolveDeviceIndex(devs, 2, "Missing Device") == 2, "Fallback index failed");
+                Assert(VoiceEngine.ResolveDeviceIndex(devs, 99, "") == -1, "Out-of-range fallback must clamp to default (-1)");
             });
 
             Check("All Lua modules & C# sources obey Lua 5.1 syntax & hygiene rules", () =>

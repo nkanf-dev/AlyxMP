@@ -479,7 +479,7 @@ namespace AlyxMP
             voicePttCheck.Checked = settings.VoicePtt;
             voicePttCheck.Text = "PTT (" + VoiceSettingsForm.PttShortLabel(settings.VoicePttKey) + ")";
             voiceVolInput.Value = Math.Max(0, Math.Min(200, settings.VoiceVolume));
-            int micIdx = settings.VoiceInputDevice + 1;
+            int micIdx = VoiceEngine.ResolveDeviceIndex(VoiceEngine.GetInputDevices(), settings.VoiceInputDevice, settings.VoiceInputName) + 1;
             if (micIdx >= 0 && micIdx < voiceMicCombo.Items.Count) voiceMicCombo.SelectedIndex = micIdx;
             UpdateVoiceControlEnable();
             loadingSettings = false;
@@ -578,6 +578,7 @@ namespace AlyxMP
             settings.VoicePtt = voicePttCheck.Checked;
             settings.VoiceVolume = (int)voiceVolInput.Value;
             settings.VoiceInputDevice = voiceMicCombo.SelectedIndex - 1;
+            settings.VoiceInputName = voiceMicCombo.SelectedIndex > 0 ? (voiceMicCombo.SelectedItem as string ?? "") : "";
             settings.Save();
         }
 
