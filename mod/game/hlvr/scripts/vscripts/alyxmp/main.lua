@@ -15,7 +15,7 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.5.0"
+A.VERSION = "1.6.0"
 A.PROTO = 6
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
@@ -199,14 +199,21 @@ local function weaponFromName(s)
     return 0
 end
 
--- NoVR keeps its flashlight in the global flashlight_ent; in VR it's the flashlight item in the hand
+-- NoVR keeps its flashlight in flashlight_ent; in VR it attaches as hlvr_flashlight_attachment (or item_hlvr_prop_flashlight)
 local function localFlashlightOn()
     if not IS_VR then
         local e = rawget(_G, "flashlight_ent")
         return e ~= nil and IsValidEntity(e)
     end
-    local f = Entities:FindByClassname(nil, "item_hlvr_prop_flashlight")
-    return f ~= nil and f:GetMoveParent() ~= nil
+    for _, cls in ipairs({ "hlvr_flashlight_attachment", "item_hlvr_prop_flashlight" }) do
+        local f = Entities:FindByClassname(nil, cls)
+        while f and IsValidEntity(f) do
+            local par = f:GetMoveParent()
+            if par and IsValidEntity(par) then return true end
+            f = Entities:FindByClassname(f, cls)
+        end
+    end
+    return false
 end
 
 local function localFeetAndView(p)
@@ -1569,11 +1576,18 @@ local function updateFlashlight(pp, pos, yaw, pitch, eyeh, on)
         StartSoundEventFromPosition(on and "HL2Player.FlashLightOn" or "HL2Player.FlashLightOff", pos + Vector(0, 0, eyeh))
     end
     if on then
-        -- where NoVR puts it: a little right of and below the eyes, along the view
-        local y = math.rad(yaw)
-        local fwd, right = Vector(math.cos(y), math.sin(y), 0), Vector(math.sin(y), -math.cos(y), 0)
-        pp.light:SetAbsOrigin(pos + Vector(0, 0, eyeh - 1) + fwd * 1 + right * 3.5)
-        pp.light:SetAngles(pitch or 0, yaw, 0)
+        local offHand = pp.hflags and (bit(pp.hflags, 4) and pp.rhand or pp.lhand) or nil
+        if offHand and IsValidEntity(offHand) then
+            local oAng = offHand:GetAngles()
+            pp.light:SetAbsOrigin(offHand:GetOrigin() + offHand:GetForwardVector() * 2)
+            pp.light:SetAngles(oAng.x, oAng.y, oAng.z)
+        else
+            -- where NoVR puts it: a little right of and below the eyes, along the view
+            local y = math.rad(yaw)
+            local fwd, right = Vector(math.cos(y), math.sin(y), 0), Vector(math.sin(y), -math.cos(y), 0)
+            pp.light:SetAbsOrigin(pos + Vector(0, 0, eyeh - 1) + fwd * 1 + right * 3.5)
+            pp.light:SetAngles(pitch or 0, yaw, 0)
+        end
     end
 end
 
@@ -3097,6 +3111,7 @@ listen("player_released_by_barnacle", function() if A.Coop and A.Coop.OnBarnacle
 listen("player_retrieved_backpack_clip", function() if A.Coop and A.Coop.OnBackpackClip and mpActive() then A.Coop.OnBackpackClip() end end)
 listen("player_removed_item_from_itemholder", function(info) if A.Coop and A.Coop.OnWristItemRemoved and mpActive() then A.Coop.OnWristItemRemoved(info) end end)
 listen("player_armed_grenade", function() if A.Coop and A.Coop.OnGrenadeArmed and mpActive() then A.Coop.OnGrenadeArmed() end end)
+listen("player_health_pen_used", function() if A.Coop and A.Coop.OnHealthPenUsed and mpActive() then A.Coop.OnHealthPenUsed() end end)
 for _, cev in ipairs({
     "player_rapidfire_inserted_capsule_in_chamber", "player_rapidfire_inserted_capsule_in_magazine",
     "player_drop_ammo_in_backpack", "player_health_pen_used", "player_stored_item_in_itemholder",

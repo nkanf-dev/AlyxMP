@@ -348,6 +348,21 @@ function M.OnPlayerHurt(p, hp)
     p = p or (Entities and Entities:GetLocalPlayer())
     if p and IsValidEntity(p) then evalHealth(p, hp ~= nil and hp or p:GetHealth(), Time()) end
 end
+function M.OnHealthPenUsed()
+    local wasDown = S.downed == true
+    local function chk()
+        local p = Entities and Entities:GetLocalPlayer()
+        if not (p and IsValidEntity(p)) then return nil end
+        local hp = p:GetHealth()
+        evalHealth(p, hp, Time())
+        if wasDown and not S.downed and hp > 15 then
+            note("Self-revived with Health Pen!")
+            pcall(StartSoundEvent, "HealthPen.Success01", p)
+        end
+        return nil
+    end
+    if S.A and S.A.core and S.A.core.SetThink then S.A.core:SetThink(chk, "amp_selfrev", 0.1) else chk() end
+end
 function M.OnBarnacleGrab(grabbed)
     local p = Entities and Entities:GetLocalPlayer()
     if not (p and IsValidEntity(p)) or not active() then return end

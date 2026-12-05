@@ -228,7 +228,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.5.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.6.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -801,6 +801,28 @@ namespace AlyxMP.Verify
                 Assert(ReadBool(sharedLua, "AMP.Coop.IsRemoteDown(3)"), "Peer 3 should be tracked as down before leave");
                 sharedLua.DoString("_MOCK.RunCommand('amp_rm 3'); _MOCK.StepTime(0.05)");
                 Assert(!ReadBool(sharedLua, "AMP.Coop.IsRemoteDown(3)"), "amp_rm 3 must clear Coop remote state and beacons immediately");
+
+                // Self-revive with Health Pen (player_health_pen_used)
+                sharedLua.DoString(@"
+                    AMP.Coop.Reset(); _MOCK.player:SetHealth(12); _MOCK.FireGameEvent('player_hurt', { health = 12 }); _MOCK.StepTime(0.05)
+                    assert(AMP.Coop.IsDowned())
+                    _MOCK.ClearLogs(); _MOCK.player:SetHealth(62); _MOCK.FireGameEvent('player_health_pen_used', {})
+                    _MOCK.StepTime(0.05); _MOCK.StepTime(0.10)
+                ");
+                Assert(!ReadBool(sharedLua, "AMP.Coop.IsDowned()"), "Using Health Pen above 15 HP must self-revive cleanly");
+                Assert(ReadBool(sharedLua, "AMP.feed and #AMP.feed > 0 and AMP.feed[#AMP.feed].text:find('Self-revived', 1, true) ~= nil"), "Self-revive toast must fire even when Tick ran at 0.05s first");
+
+                // VR hlvr_flashlight_attachment detection + off-hand aimed light_spot
+                sharedLua.DoString(@"
+                    _FL_GL = _MOCK.SpawnEntity('prop_grabbity_gloves', { targetname = 'gg0', origin = '0 0 0' })
+                    _FL_AT = _MOCK.SpawnEntity('hlvr_flashlight_attachment', { targetname = 'fl0', origin = '0 0 0' })
+                    _FL_AT:SetParent(_FL_GL, '')
+                    _MOCK.RunCommand('amp_p 4 Torch'); _MOCK.RunCommand('amp_s 4 a2_pistol 1.0 100 0 0 0 0 64 9 1')
+                    _MOCK.RunCommand('amp_h ~ 4 a2_pistol 1.0 95 25 46 25 45 0 105 -15 48 0 0 0 3 0 0')
+                    _MOCK.StepTime(0.3)
+                ");
+                Assert(ReadNumber(sharedLua, "AMP.lastSent.flags & 8") == 8, "hlvr_flashlight_attachment must set flashlight flag bit 8 in VR");
+                Assert(ReadBool(sharedLua, "AMP.puppets[4].light and math.abs(AMP.puppets[4].light:GetAngles().y - 45) < 5"), "VR puppet flashlight must follow off-hand glove angle (yaw=45)");
             });
 
             Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>

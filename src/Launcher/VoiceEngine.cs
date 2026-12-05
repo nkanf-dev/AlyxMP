@@ -443,7 +443,7 @@ namespace AlyxMP
         {
             lock (udpLock)
             {
-                hostUdpEndPoint = endpoint;
+                hostUdpEndPoint = endpoint != null ? new IPEndPoint(NormalizeIp(endpoint.Address), endpoint.Port) : null;
                 clientUdpToken = endpoint != null ? udpToken : 0;
                 clientUdpLive = false;
                 fallbackLogged = false;
