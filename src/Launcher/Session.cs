@@ -1510,8 +1510,8 @@ namespace AlyxMP
             "/unstuck  -  nudge out of stuck geometry (or /stuck to resync host world)",
             "/toss <pistol|shotgun|smg|health|grenade>  -  toss shared ammo/item to teammates",
             "/resync | /save | /panel  -  resync world, save co-op, or toggle VR panel",
-            "/checkpoint  -  everyone back to the host's last checkpoint",
-            "/give <multitool|flashlight|pistol|shotgun|smg> | /map <level> | /kick <player>  -  host tools",
+            "/rally | /gather  -  drop a squad rally beacon / (host) bring teammates here",
+            "/checkpoint | /give <item> | /map <level> | /kick <player> | /ping  -  co-op tools",
         };
 
         /// <summary>Chat commands typed here (in the launcher or with Y in game).</summary>
@@ -1546,6 +1546,14 @@ namespace AlyxMP
                 case "/toss":
                     game.Send("amp_toss " + (arg.Length > 0 ? arg : "pistol"));
                     break;
+                case "/rally":
+                    game.Send("amp_rally");
+                    break;
+                case "/ping":
+                    Note("Session pings: " + string.Join(", ", players.Values.Select(x =>
+                        x.IsLocal ? $"{x.Name.Replace('_', ' ')}: local" : $"{x.Name.Replace('_', ' ')}: {(x.PingMs >= 0 ? x.PingMs + " ms" : "?")}")));
+                    break;
+                case "/gather":
                 case "/tp":
                 case "/checkpoint":
                 case "/give":
@@ -1585,6 +1593,10 @@ namespace AlyxMP
                     break;
                 case "/tp":
                     Teleport(from, args);
+                    break;
+                case "/gather":
+                    if (!from.IsLocal) { Reply(from, "Only the host can gather teammates."); return; }
+                    GatherAll(from);
                     break;
                 case "/multitool":
                     if (!from.IsLocal) { Reply(from, "Only the host can grant equipment."); return; }
@@ -1694,6 +1706,32 @@ namespace AlyxMP
             var msg = $"{asking.Name.Replace('_', ' ')} teleported {(who == asking ? "themselves" : who.Name.Replace('_', ' '))} to {to.Name.Replace('_', ' ')}";
             Note(msg);
             Broadcast(Msg.Notice, msg);
+        }
+
+        void GatherAll(Player host)
+        {
+            var dest = host?.Last;
+            if (dest == null || dest.Dead || string.IsNullOrEmpty(dest.Map) || dest.Map == "startup")
+            {
+                Note("Get into a level first before using /gather.");
+                return;
+            }
+            var spot = $"{Clean.F(dest.X)} {Clean.F(dest.Y)} {Clean.F(dest.Z)} {Clean.F(dest.Yaw)}";
+            int count = 0;
+            foreach (var p in players.Values)
+            {
+                if (p.IsLocal || p.Conn == null) continue;
+                if (p.Map == dest.Map)
+                {
+                    p.Conn.Send(Msg.Teleport, spot);
+                    count++;
+                }
+            }
+            var msg = count > 0
+                ? $"Host gathered {count} teammate{(count == 1 ? "" : "s")} to their position"
+                : "No same-level teammates to gather.";
+            Note(msg);
+            if (count > 0) Broadcast(Msg.Notice, msg);
         }
 
         /// <summary>The host reloads its last checkpoint; loading a save sends that world to everyone.</summary>

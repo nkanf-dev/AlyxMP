@@ -66,8 +66,8 @@ namespace AlyxMP
 
         static readonly string[] KnownSlashCommands =
         {
-            "/tp", "/stuck", "/unstuck", "/toss", "/panel", "/checkpoint", "/give",
-            "/map", "/resync", "/save", "/kick", "/help", "/clear",
+            "/tp", "/stuck", "/unstuck", "/rally", "/gather", "/toss", "/panel", "/checkpoint", "/give",
+            "/map", "/ping", "/resync", "/save", "/kick", "/help", "/clear",
         };
 
         static readonly Regex LeadingTimestampRx = new Regex(@"^\d{2}:\d{2}:\d{2}(?:\.\d{3})?\s+", RegexOptions.Compiled);
@@ -115,6 +115,7 @@ namespace AlyxMP
         readonly Button saveBtn;
         readonly Button checkpointBtn;
         readonly Button unstuckBtn;
+        readonly Button rallyBtn;
         readonly Button diagBtn;
 
         readonly Panel filterPanel = new Panel();
@@ -146,6 +147,7 @@ namespace AlyxMP
             saveBtn = MakeActionButton("Save Co-op", "save");
             checkpointBtn = MakeActionButton("Checkpoint", "checkpoint");
             unstuckBtn = MakeActionButton("Unstuck", "unstuck");
+            rallyBtn = MakeActionButton("Rally Flare", "rally");
             diagBtn = MakeSmallButton("Copy Diagnostics");
             diagBtn.AutoSize = true;
             diagBtn.AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -314,6 +316,7 @@ namespace AlyxMP
             actionsFlow.Controls.Add(saveBtn);
             actionsFlow.Controls.Add(checkpointBtn);
             actionsFlow.Controls.Add(unstuckBtn);
+            actionsFlow.Controls.Add(rallyBtn);
             actionsFlow.Controls.Add(diagBtn);
 
             // Dock.Top stacks bottom-to-top in Controls collection order
@@ -589,6 +592,7 @@ namespace AlyxMP
                 "  /checkpoint                  Reload everyone to host's last checkpoint",
                 "  /give <item>                 Equip host (multitool|flashlight|pistol|shotgun|smg)",
                 "  /map <level>                 Host switches chapter for everyone (e.g. a2_pistol)",
+                "  /rally  |  /gather  |  /ping Squad rally flare, host summon, and ping telemetry",
                 "  /resync                      Resync world state (host pushes / client requests)",
                 "  /save                        Trigger co-op save on host",
                 "  /kick <name>                 Disconnect a player from the session (host)",

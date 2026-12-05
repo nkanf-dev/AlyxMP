@@ -15,7 +15,7 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.1.0"
+A.VERSION = "1.2.0"
 A.PROTO = 6
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
@@ -2831,6 +2831,12 @@ end)
 reg("amp_toss", function(kind)
     if A.Coop and A.Coop.TossItem then
         A.Coop.TossItem(kind)
+    end
+end)
+
+reg("amp_rally", function()
+    if A.Coop and A.Coop.PlaceRally then
+        A.Coop.PlaceRally()
     end
 end)
 

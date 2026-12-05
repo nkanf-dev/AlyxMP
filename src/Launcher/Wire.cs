@@ -338,6 +338,10 @@ namespace AlyxMP
                             if (a.Length != 6 || (a[2] != "0" && a[2] != "1") || !Nums(a, 3, 3, out v)) return null;
                             where = v;
                             return s;
+                        case "rally":
+                            if (a.Length != 5 || !Nums(a, 2, 3, out v)) return null;
+                            where = v;
+                            return s;
                         default:
                             return null;
                     }

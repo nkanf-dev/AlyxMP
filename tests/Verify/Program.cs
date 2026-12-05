@@ -192,6 +192,7 @@ namespace AlyxMP.Verify
                 Assert(Clean.GuestWorld("cp rev 2 45", out _) == "cp rev 2 45", "Valid cp rev failed");
                 Assert(Clean.GuestWorld("cp heal 2 30", out _) == "cp heal 2 30", "Valid cp heal failed");
                 Assert(Clean.GuestWorld("cp barn 1 10 20 30", out _) == "cp barn 1 10 20 30", "Valid cp barn failed");
+                Assert(Clean.GuestWorld("cp rally 10 20 30", out _) == "cp rally 10 20 30", "Valid cp rally failed");
                 Assert(Clean.GuestWorld("cp wipe 1", out _) == null, "GuestWorld('cp wipe 1') must be rejected");
                 Assert(Clean.HostOnlyWorld("cp wipe 1"), "HostOnlyWorld('cp wipe 1') must be true");
                 Assert(Clean.GuestWorld("sp 1 item_hlvr_clip_energygun 10 20 30 0 90 0 120 0 40", out var spWhere) != null && Math.Abs(spWhere[0] - 10) < 0.01, "Valid sp failed");
@@ -224,7 +225,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.1.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.2.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -746,6 +747,12 @@ namespace AlyxMP.Verify
 
                 sharedLua.DoString("_STR = _MOCK.SpawnEntity('npc_strider', { targetname = 'str1', origin = '200 0 0', health = 10 }); _MOCK.FireGameEvent('entity_killed', { entindex_killed = _STR:GetEntityIndex() })");
                 Assert(ReadBool(sharedLua, "AMP.feed and #AMP.feed > 0 and AMP.feed[#AMP.feed].text:find('Strider', 1, true) ~= nil"), "Strider kill should post squad callout");
+
+                // Squad Rally flare emit & remote receive
+                sharedLua.DoString("_MOCK.ClearLogs(); _MOCK.RunCommand('amp_rally'); _MOCK.StepTime(0.1)");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w cp rally ")), "amp_rally must emit cp rally");
+                sharedLua.DoString("_MOCK.RunCommand('amp_w ~ 2 cp rally 300 400 50'); _MOCK.StepTime(0.1)");
+                Assert(ReadBool(sharedLua, "AMP.feed and #AMP.feed > 0 and AMP.feed[#AMP.feed].text:find('Rally', 1, true) ~= nil"), "Remote cp rally should post feed notification");
             });
 
             Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>

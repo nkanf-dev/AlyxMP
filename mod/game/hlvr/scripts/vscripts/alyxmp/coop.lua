@@ -20,7 +20,7 @@ local CFG = {
 local S = {
     A = nil, W = nil, downed = false, dead = false, downUntil = 0, nextPulse = 0, filter = nil, speedMod = nil,
     lastHpT = -100, lastHp = nil, revId = nil, revT0 = nil, revMsgT = 0,
-    healCd = {}, remote = {}, barns = {}, wipeT0 = nil, wipeSent = false, wipeAck = false,
+    healCd = {}, remote = {}, barns = {}, rally = nil, lastRallyAt = -100, wipeT0 = nil, wipeSent = false, wipeAck = false,
     pullUntil = -1, lastPick = nil, shareEnts = {}, seenSp = {}, vials = {}, lastToss = -100, spSeq = 0, lastConsumedAt = -100,
 }
 local function cfgOn(k) return S.A == nil or S.A.cfg == nil or S.A.cfg[k] ~= "0" end
@@ -178,8 +178,9 @@ local function updateBeacon(b, p)
         local d = ap - eye
         local yaw = math.deg(atan2(d.y, d.x))
         local anchor = SpawnEntityFromTableSynchronous("info_target", { targetname = CFG.PROP, origin = vstr(ap) })
+        local txt = b.msgPrefix or "<font color='#ff4444'>[BARNACLE! SHOOT IT!]</font> "
         local panel = SpawnEntityFromTableSynchronous("point_clientui_world_text_panel", {
-            targetname = CFG.PROP, message = "<font color='#ff4444'>[BARNACLE! SHOOT IT!]</font> " .. escHtml(b.name),
+            targetname = CFG.PROP, message = txt .. escHtml(b.name),
             dialog_layout_name = CFG.LAYOUT, width = "64", height = "12", panel_dpi = "32",
             horizontal_align = "1", vertical_align = "1", ignore_depth = "1", lit = "0", ignore_input = "1",
             exclude_from_save_games = "1", origin = vstr(ap), angles = string.format("0 %.1f 90", yaw - 90),
@@ -277,6 +278,7 @@ end
 function M.Reset()
     local p = Entities and Entities:GetLocalPlayer()
     for id, b in pairs(S.barns) do destroyBeacon(b); S.barns[id] = nil end
+    if S.rally then destroyBeacon(S.rally); S.rally = nil end
     exitDowned(p)
     if S.filter and IsValidEntity(S.filter) then safeKill(S.filter) end
     if S.speedMod and IsValidEntity(S.speedMod) then
@@ -383,6 +385,9 @@ function M.Tick(now, p)
         local pp = S.A and S.A.puppets and S.A.puppets[id]
         if now >= b.expiresAt or (pp and pp.map and pp.map ~= ((S.A and S.A.map) or GetMapName())) then destroyBeacon(b); S.barns[id] = nil else updateBeacon(b, p) end
     end
+    if S.rally then
+        if now >= S.rally.expiresAt then destroyBeacon(S.rally); S.rally = nil else updateBeacon(S.rally, p) end
+    end
     if active() and cfgOn("cooprevive") then checkWipe(now, ((S.A and S.A.map) or GetMapName())) end
 end
 function M.Receive(from, kind, rest)
@@ -433,12 +438,30 @@ function M.Receive(from, kind, rest)
                 S.barns[from] = { pos = pos, name = who(from), expiresAt = Time() + CFG.BARN_TTL }
                 note("[BARNACLE! SHOOT IT!] " .. who(from)); pcall(StartSoundEventFromPosition, "PanoUI.SelectPositive", pos)
             else destroyBeacon(S.barns[from]); S.barns[from] = nil end
+        elseif sub == "rally" then
+            local pos = Vector(tonumber(args[2]) or 0, tonumber(args[3]) or 0, tonumber(args[4]) or 0)
+            destroyBeacon(S.rally)
+            S.rally = { pos = pos, name = who(from), msgPrefix = "<font color='#6ee79c'>[RALLY HERE]</font> ", expiresAt = Time() + 18.0 }
+            note(who(from) .. " placed a Squad Rally beacon!")
+            pcall(StartSoundEventFromPosition, "PanoUI.SelectPositive", pos)
         elseif sub == "wipe" and not S.wipeAck then
             S.wipeAck = true; if p and IsValidEntity(p) then exitDowned(p) end; note("TEAM WIPE! Reloading checkpoint...")
         end
         return true
     end
     return false
+end
+function M.PlaceRally()
+    local p = Entities and Entities:GetLocalPlayer()
+    if not (p and IsValidEntity(p)) or not active() then return false end
+    local now = Time(); if now - (S.lastRallyAt or -100) < 2.0 then return false end; S.lastRallyAt = now
+    local org = p:GetOrigin()
+    destroyBeacon(S.rally)
+    S.rally = { pos = Vector(org.x, org.y, org.z), name = "You", msgPrefix = "<font color='#6ee79c'>[RALLY HERE]</font> ", expiresAt = now + 18.0 }
+    emitW("cp", "rally", f1(org.x), f1(org.y), f1(org.z))
+    note("Placed Squad Rally beacon")
+    pcall(StartSoundEventFromPosition, "PanoUI.SelectPositive", org)
+    return true
 end
 AMP.Coop = M
 return M

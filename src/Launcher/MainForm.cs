@@ -136,6 +136,7 @@ namespace AlyxMP
                     case "save": session.SaveGame(); break;
                     case "checkpoint": session.SendChat("/checkpoint"); break;
                     case "unstuck": game.Send("amp_unstuck"); break;
+                    case "rally": game.Send("amp_rally"); break;
                     case "voicemute": ToggleVoiceMute(); break;
                 }
             });
