@@ -228,7 +228,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.6.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.7.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -823,6 +823,22 @@ namespace AlyxMP.Verify
                 ");
                 Assert(ReadNumber(sharedLua, "AMP.lastSent.flags & 8") == 8, "hlvr_flashlight_attachment must set flashlight flag bit 8 in VR");
                 Assert(ReadBool(sharedLua, "AMP.puppets[4].light and math.abs(AMP.puppets[4].light:GetAngles().y - 45) < 5"), "VR puppet flashlight must follow off-hand glove angle (yaw=45)");
+
+                // L4D2 bleedout -> 20s clutch respawn beside living teammate (without autosave reload hitch)
+                ResetLuaEnv(sharedLua, true, "a2_pistol");
+                sharedLua.DoString("_MOCK.StepTime(0.6)");
+                sharedLua.DoString(@"
+                    _MOCK.RunCommand('amp_cfg mp 1'); _MOCK.RunCommand('amp_cfg role client'); _MOCK.RunCommand('amp_cfg id 2')
+                    _MOCK.player:SetHealth(12); _MOCK.player:SetOrigin(Vector(0, 0, 0))
+                    _MOCK.RunCommand('amp_p 5 Clutch'); _MOCK.RunCommand('amp_s 5 a2_pistol 1.0 400 200 0 0 0 64 1 1')
+                    _MOCK.FireGameEvent('player_hurt', { health = 12 })
+                    for _ = 1, 63 do _MOCK.StepTime(0.5) end -- 31.5s bleedout expires -> dead hold w/ living mate
+                    assert(not AMP.Coop.IsDowned(), 'Should transition from downed to dead hold after 30s')
+                    assert(_MOCK.player:GetHealth() > 0, 'Clutch hold must keep hp>0 so engine does not reload autosave')
+                    for _ = 1, 42 do _MOCK.StepTime(0.5) end -- +21s -> auto-respawn near Clutch (400,200)
+                ");
+                Assert(ReadNumber(sharedLua, "_MOCK.player:GetHealth()") == 35, "Clutch respawn must restore 35 HP");
+                Assert(ReadNumber(sharedLua, "(_MOCK.player:GetOrigin() - Vector(400, 200, 0)):Length()") < 160, "Clutch respawn must teleport near living teammate");
             });
 
             Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>

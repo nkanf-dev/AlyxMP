@@ -20,7 +20,7 @@ local CFG = {
 }
 local S = {
     A = nil, W = nil, downed = false, dead = false, downUntil = 0, nextPulse = 0, filter = nil, speedMod = nil,
-    lastHpT = -100, lastHp = nil, revId = nil, revT0 = nil, revMsgT = 0, revStep = 0, revPanel = nil, revAnchor = nil,
+    lastHpT = -100, lastHp = nil, revId = nil, revT0 = nil, revMsgT = 0, revStep = 0, revPanel = nil, revAnchor = nil, respawnAt = nil, nextDeadMsg = 0,
     healCd = {}, remote = {}, barns = {}, rally = nil, lastRallyAt = -100, wipeT0 = nil, wipeSent = false, wipeAck = false,
     pullUntil = -1, lastPick = nil, shareEnts = {}, seenSp = {}, vials = {}, lastToss = -100, spSeq = 0, lastConsumedAt = -100,
     armedUntil = -1, armedEnts = {},
@@ -96,7 +96,7 @@ local function evalHealth(p, hp, now)
     emitHp(hp, now)
     if not active() or not cfgOn("cooprevive") then if S.downed then exitDowned(p) end; return end
     if hp <= 0 then enterDead(p); return end
-    S.dead = false
+    if S.dead then return end
     local buddha = Convars and Convars.GetBool and Convars:GetBool("buddha")
     if not S.downed and ((hp > 0 and hp <= 15) or (buddha and hp == 1)) then
         S.downed, S.downUntil, S.nextPulse = true, now + CFG.BLEED, now + CFG.PULSE
@@ -331,7 +331,7 @@ function M.Reset()
         if p and IsValidEntity(p) then DoEntFireByInstanceHandle(S.speedMod, "ModifySpeed", "1.0", 0, p, p) end
         DoEntFireByInstanceHandle(S.speedMod, "Kill", "", 0.05, nil, nil)
     end
-    S.dead, S.filter, S.speedMod, S.lastHpT, S.lastHp, S.revId, S.revT0, S.revMsgT, S.revStep = false, nil, nil, -100, nil, nil, nil, 0, 0
+    S.dead, S.respawnAt, S.nextDeadMsg, S.filter, S.speedMod, S.lastHpT, S.lastHp, S.revId, S.revT0, S.revMsgT, S.revStep = false, nil, 0, nil, nil, -100, nil, nil, nil, 0, 0
     S.healCd, S.remote, S.barns, S.wipeT0, S.wipeSent, S.wipeAck = {}, {}, {}, nil, false, false
     S.pullUntil, S.lastPick, S.shareEnts, S.seenSp, S.vials, S.armedUntil, S.armedEnts = -1, nil, {}, {}, {}, -1, {}
 end
@@ -449,23 +449,66 @@ end
 function M.Tick(now, p)
     if not (p and IsValidEntity(p)) then return end
     evalHealth(p, p:GetHealth(), now)
+    local curMap = (S.A and S.A.map) or GetMapName()
+    local liveMate = nil
+    for id, pp in pairs((S.A and S.A.puppets) or {}) do
+        local st = S.remote[id] and S.remote[id].state
+        local pos = pp.renderPos or (S.remote[id] and S.remote[id].pos)
+        if (not pp.map or pp.map == curMap) and pos and st ~= "down" and st ~= "dead"
+            and not (pp.flags and math.floor(pp.flags / 4) % 2 == 1) then
+            liveMate = { id = id, pos = pos, yaw = pp.renderYaw or 0, name = who(id) }
+            break
+        end
+    end
     if S.downed then
         if now >= S.downUntil then
-            exitDowned(p)
-            enterDead(p)
-            if CreateDamageInfo and p.TakeDamage then
-                local di = CreateDamageInfo(p, p, Vector(0, 0, 0), p:GetOrigin(), 9999, 0)
-                if di then
-                    pcall(p.TakeDamage, p, di)
-                    if DestroyDamageInfo then pcall(DestroyDamageInfo, di) end
+            if liveMate then
+                -- Teammate is alive: enter L4D2 spectator/bleedout hold (no autosave reload hitch) and respawn near them after 20s unless team wipes!
+                S.downed, S.downUntil, S.dead, S.respawnAt, S.nextDeadMsg = false, 0, true, now + 20.0, now + 2.0
+                if S.speedMod and IsValidEntity(S.speedMod) then
+                    DoEntFireByInstanceHandle(S.speedMod, "ModifySpeed", "0.0", 0, p, p)
                 end
+                local o = p:GetOrigin(); emitW("cp", "dead", f1(o.x), f1(o.y), f1(o.z))
+                pulseFade(p)
+                note("Bled out! Respawning near teammate in 20s...")
+            else
+                exitDowned(p)
+                enterDead(p)
+                if CreateDamageInfo and p.TakeDamage then
+                    local di = CreateDamageInfo(p, p, Vector(0, 0, 0), p:GetOrigin(), 9999, 0)
+                    if di then
+                        pcall(p.TakeDamage, p, di)
+                        if DestroyDamageInfo then pcall(DestroyDamageInfo, di) end
+                    end
+                end
+                if p:GetHealth() > 0 then
+                    if p.SetHealth then p:SetHealth(0) end
+                    DoEntFireByInstanceHandle(p, "SetHealth", "0", 0, nil, nil)
+                end
+                note("Bled out!")
             end
-            if p:GetHealth() > 0 then
-                if p.SetHealth then p:SetHealth(0) end
-                DoEntFireByInstanceHandle(p, "SetHealth", "0", 0, nil, nil)
-            end
-            note("Bled out!")
         elseif now >= S.nextPulse then S.nextPulse = now + CFG.PULSE; pulseFade(p) end
+    elseif S.dead then
+        if liveMate and S.respawnAt and now >= S.respawnAt then
+            S.dead, S.respawnAt = false, nil
+            if S.filter and IsValidEntity(S.filter) then
+                DoEntFireByInstanceHandle(p, "SetDamageFilter", "", 0, nil, nil)
+                safeKill(S.filter); S.filter = nil
+            end
+            if S.speedMod and IsValidEntity(S.speedMod) then
+                DoEntFireByInstanceHandle(S.speedMod, "ModifySpeed", "1.0", 0, p, p)
+            end
+            if p.SetHealth then p:SetHealth(35) end
+            DoEntFireByInstanceHandle(p, "SetHealth", "35", 0, nil, nil)
+            if S.A and S.A.TeleportNear then S.A.TeleportNear(liveMate.pos.x, liveMate.pos.y, liveMate.pos.z, liveMate.yaw) end
+            emitHp(35, now)
+            pcall(StartSoundEvent, "HealthPen.Success01", p)
+            note("Respawned near " .. liveMate.name .. "!")
+        elseif liveMate and S.respawnAt and now >= (S.nextDeadMsg or 0) then
+            S.nextDeadMsg = now + 5.0
+            pulseFade(p)
+            note(string.format("Respawning in %ds...", math.max(1, math.ceil(S.respawnAt - now))))
+        end
     elseif active() and cfgOn("cooprevive") and not S.dead and p:GetHealth() > 0 then tickAssist(now, p, ((S.A and S.A.map) or GetMapName())) end
     for id, b in pairs(S.barns) do
         local pp = S.A and S.A.puppets and S.A.puppets[id]

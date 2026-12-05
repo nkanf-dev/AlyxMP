@@ -44,6 +44,7 @@ namespace AlyxMP
         readonly CheckBox voicePosCheck = Theme.Check("3D spatial");
         readonly CheckBox voicePttCheck = Theme.Check("PTT (V)");
         readonly Button voiceTestBtn = Theme.Button("Test");
+        readonly Button voiceCfgBtn = Theme.Button("Cfg");
         readonly NumericUpDown voiceVolInput = new NumericUpDown { Minimum = 0, Maximum = 200, Increment = 10, Value = 100, BackColor = Theme.Field, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Ui };
         readonly ComboBox voiceMicCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Theme.Field, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Font = Theme.Ui };
         readonly Button consoleButton = Theme.Button("CONSOLE");
@@ -357,7 +358,9 @@ namespace AlyxMP
             voiceVolInput.SetBounds(132, 300, 54, 22);
             var voiceMicLabel = Theme.Label("Mic");
             voiceMicLabel.Location = new Point(194, 303);
-            voiceMicCombo.SetBounds(224, 299, 172, 23);
+            voiceMicCombo.SetBounds(224, 299, 126, 23);
+            voiceCfgBtn.SetBounds(354, 299, 42, 23);
+            voiceCfgBtn.Click += (s, e) => OpenVoiceSettings();
             var voiceHint = Theme.Label("48 kHz Opus voice (UDP + TCP fallback); off = zero overhead.", Theme.Ui, Theme.Muted);
             voiceHint.Location = new Point(14, 330);
 
@@ -375,7 +378,7 @@ namespace AlyxMP
                 nameTagsCheck, playerListCheck, chatFeedCheck, zoneOutlinesCheck, vrBodyCheck, shareResinCheck,
                 vrPanelCheck, coopReviveCheck, vrOpacityLabel, vrOpacityInput, shareAmmoCheck,
                 voiceEnableCheck, voiceMuteCheck, voicePosCheck, voiceTestBtn, voicePttCheck, voiceVolLabel, voiceVolInput,
-                voiceMicLabel, voiceMicCombo, voiceHint,
+                voiceMicLabel, voiceMicCombo, voiceCfgBtn, voiceHint,
             });
             Controls.Add(gameBox);
 
@@ -474,6 +477,7 @@ namespace AlyxMP
             voiceMuteCheck.Checked = settings.VoiceMuted;
             voicePosCheck.Checked = settings.VoicePositional;
             voicePttCheck.Checked = settings.VoicePtt;
+            voicePttCheck.Text = "PTT (" + VoiceSettingsForm.PttKeyLabel(settings.VoicePttKey) + ")";
             voiceVolInput.Value = Math.Max(0, Math.Min(200, settings.VoiceVolume));
             int micIdx = settings.VoiceInputDevice + 1;
             if (micIdx >= 0 && micIdx < voiceMicCombo.Items.Count) voiceMicCombo.SelectedIndex = micIdx;
@@ -528,6 +532,19 @@ namespace AlyxMP
             SyncOptionChecks();
             voice.SetMuted(settings.VoiceMuted);
             session.ApplyPrefs();
+        }
+
+        void OpenVoiceSettings()
+        {
+            using (var dlg = new VoiceSettingsForm(settings))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    SyncOptionChecks();
+                    voice.ApplyConfig(settings.ToVoiceConfig());
+                    session.ApplyPrefs();
+                }
+            }
         }
 
         void OpenConsole()
