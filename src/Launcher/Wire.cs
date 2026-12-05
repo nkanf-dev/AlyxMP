@@ -342,6 +342,12 @@ namespace AlyxMP
                             if (a.Length != 5 || !Nums(a, 2, 3, out v)) return null;
                             where = v;
                             return s;
+                        case "garm":
+                            if (a.Length != 3) return null;
+                            var gm = RefRx.Match(a[2]);
+                            if (!gm.Success) return null;
+                            where = new[] { double.Parse(gm.Groups[2].Value, Inv), double.Parse(gm.Groups[3].Value, Inv), double.Parse(gm.Groups[4].Value, Inv) };
+                            return s;
                         default:
                             return null;
                     }

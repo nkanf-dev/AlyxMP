@@ -15,7 +15,7 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.3.0"
+A.VERSION = "1.4.0"
 A.PROTO = 6
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
@@ -3094,6 +3094,7 @@ listen("player_grabbed_by_barnacle", function() if A.Coop and A.Coop.OnBarnacleG
 listen("player_released_by_barnacle", function() if A.Coop and A.Coop.OnBarnacleGrab and mpActive() then A.Coop.OnBarnacleGrab(false) end end)
 listen("player_retrieved_backpack_clip", function() if A.Coop and A.Coop.OnBackpackClip and mpActive() then A.Coop.OnBackpackClip() end end)
 listen("player_removed_item_from_itemholder", function(info) if A.Coop and A.Coop.OnWristItemRemoved and mpActive() then A.Coop.OnWristItemRemoved(info) end end)
+listen("player_armed_grenade", function() if A.Coop and A.Coop.OnGrenadeArmed and mpActive() then A.Coop.OnGrenadeArmed() end end)
 for _, cev in ipairs({
     "player_rapidfire_inserted_capsule_in_chamber", "player_rapidfire_inserted_capsule_in_magazine",
     "player_drop_ammo_in_backpack", "player_health_pen_used", "player_stored_item_in_itemholder",

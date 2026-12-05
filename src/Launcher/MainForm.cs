@@ -900,6 +900,8 @@ namespace AlyxMP
                     Name = p.Name,
                     Map = p.Map,
                     PingMs = p.Ping,
+                    HealthPct = p.HealthPct,
+                    CoopState = p.CoopState,
                     IsYou = p.IsYou,
                     IsHost = p.IsHost,
                     IsSpeaking = speakingMap.TryGetValue(p.Id, out var spk) && spk,

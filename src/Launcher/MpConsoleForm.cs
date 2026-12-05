@@ -25,6 +25,8 @@ namespace AlyxMP
         public string Name { get; set; }
         public string Map { get; set; }
         public int PingMs { get; set; } = -1;
+        public int HealthPct { get; set; } = 100;
+        public string CoopState { get; set; } = "ok";
         public bool IsYou { get; set; }
         public bool IsHost { get; set; }
         public bool IsSpeaking { get; set; }
@@ -782,6 +784,7 @@ namespace AlyxMP
             var sigBuilder = new StringBuilder(128);
             foreach (var p in players)
                 sigBuilder.Append(p.Id).Append('|').Append(p.Name).Append('|').Append(p.PingMs).Append('|')
+                    .Append(p.HealthPct).Append('|').Append(p.CoopState ?? "ok").Append('|')
                     .Append(p.IsYou ? '1' : '0').Append(p.IsHost ? '1' : '0').Append(p.IsSpeaking ? '1' : '0').Append(';');
             string sig = sigBuilder.ToString();
             if (sig == lastPlayersSignature) return;
@@ -806,11 +809,15 @@ namespace AlyxMP
                 {
                     string role = p.IsYou && p.IsHost ? " (you, host)" : p.IsYou ? " (you)" : p.IsHost ? " (host)" : "";
                     string ping = p.PingMs >= 0 ? $" · {p.PingMs} ms" : " · local";
+                    string hpTag = p.CoopState == "down" ? " · DOWN!"
+                        : p.CoopState == "dead" ? " · DEAD"
+                        : p.HealthPct < 75 ? $" · {p.HealthPct}%" : "";
                     string prefix = p.IsSpeaking ? "● " : "";
                     var pill = new Label();
-                    Color fg = p.IsSpeaking ? Theme.Good : (p.IsHost ? Theme.Accent : Theme.Text);
-                    Color border = p.IsSpeaking ? Theme.Good : (p.IsHost ? Theme.AccentDim : Theme.Border);
-                    StylePill(pill, prefix + (p.Name ?? "Player") + role + ping, fg, border);
+                    bool hurt = p.CoopState == "down" || p.CoopState == "dead";
+                    Color fg = hurt ? Theme.Bad : p.HealthPct < 75 ? ColWarn : p.IsSpeaking ? Theme.Good : (p.IsHost ? Theme.Accent : Theme.Text);
+                    Color border = hurt ? Theme.Bad : p.HealthPct < 75 ? ColWarn : p.IsSpeaking ? Theme.Good : (p.IsHost ? Theme.AccentDim : Theme.Border);
+                    StylePill(pill, prefix + (p.Name ?? "Player") + role + ping + hpTag, fg, border);
                     pill.Font = Theme.Ui;
                     pill.Padding = new Padding(Theme.Px(7), Theme.Px(3), Theme.Px(7), Theme.Px(3));
                     playersFlow.Controls.Add(pill);

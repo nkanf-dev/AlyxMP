@@ -193,6 +193,8 @@ namespace AlyxMP.Verify
                 Assert(Clean.GuestWorld("cp heal 2 30", out _) == "cp heal 2 30", "Valid cp heal failed");
                 Assert(Clean.GuestWorld("cp barn 1 10 20 30", out _) == "cp barn 1 10 20 30", "Valid cp barn failed");
                 Assert(Clean.GuestWorld("cp rally 10 20 30", out _) == "cp rally 10 20 30", "Valid cp rally failed");
+                Assert(Clean.GuestWorld("cp garm =amp_sp_2_1@10,20,30", out _) == "cp garm =amp_sp_2_1@10,20,30", "Valid cp garm failed");
+                Assert(Clean.GuestWorld("cp garm badref", out _) == null, "cp garm without @x,y,z must fail");
                 Assert(Clean.GuestWorld("cp wipe 1", out _) == null, "GuestWorld('cp wipe 1') must be rejected");
                 Assert(Clean.HostOnlyWorld("cp wipe 1"), "HostOnlyWorld('cp wipe 1') must be true");
                 Assert(Clean.GuestWorld("sp 1 item_hlvr_clip_energygun 10 20 30 0 90 0 120 0 40", out var spWhere) != null && Math.Abs(spWhere[0] - 10) < 0.01, "Valid sp failed");
@@ -225,7 +227,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.3.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.4.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -764,6 +766,34 @@ namespace AlyxMP.Verify
                 Assert(ReadStr(sharedLua, "AMP.puppets[2].tag._message").Contains("[42%]"), "Nametag must show [42%] when teammate HP < 75");
                 sharedLua.DoString("_MOCK.RunCommand('amp_w ~ 2 cp down 150 0 0'); _MOCK.StepTime(0.1)");
                 Assert(ReadStr(sharedLua, "AMP.puppets[2].tag._message").Contains("[DOWN "), "Nametag must show [DOWN Xs] countdown when teammate downed");
+
+                // 3D Revive Progress Panel & Armed Grenade Sync
+                sharedLua.DoString(@"
+                    _MOCK.player:SetHealth(100); AMP.Coop.Reset()
+                    _MOCK.RunCommand('amp_w ~ 2 cp down 130 0 0')
+                    _MOCK.player:SetOrigin(Vector(100, 0, 0)); _MOCK.player:SetAngles(0, 0, 0)
+                    _MOCK.StepTime(0.6); _MOCK.StepTime(0.6)
+                ");
+                Assert(ReadStringList(sharedLua, "_MOCK.entFires").Count > 0, "Expected revive progress panel updates");
+
+                sharedLua.DoString(@"
+                    _GREN = _MOCK.SpawnEntity('item_hlvr_grenade_frag', { targetname = 'g1', origin = '10 0 40' })
+                    _MOCK.ClearLogs()
+                    _MOCK.FireGameEvent('player_removed_item_from_itemholder', { item = 'item_hlvr_grenade_frag', vr_tip_attachment = 1 })
+                    _MOCK.FireGameEvent('item_pickup', { entindex = _GREN:GetEntityIndex(), item = 'item_hlvr_grenade_frag', vr_tip_attachment = 1 })
+                    _MOCK.FireGameEvent('player_armed_grenade', {})
+                    _MOCK.FireGameEvent('item_released', { entindex = _GREN:GetEntityIndex(), item = 'item_hlvr_grenade_frag', vr_tip_attachment = 1 })
+                    _MOCK.StepTime(0.15)
+                ");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w cp garm =amp_sp_")), "Armed thrown grenade must emit cp garm");
+                sharedLua.DoString(@"
+                    _GREN2 = _MOCK.SpawnEntity('item_hlvr_grenade_frag', { targetname = 'g2', origin = '200 0 40' })
+                    local r2 = AMP.World.RefOf(_GREN2)
+                    _MOCK.entFires = {}
+                    _MOCK.RunCommand('amp_w ~ 2 cp garm ' .. r2)
+                    _MOCK.StepTime(0.05)
+                ");
+                Assert(ReadBool(sharedLua, "(function() for _, e in ipairs(_MOCK.entFires) do if e.input == 'ArmGrenade' then return true end end return false end)()"), "Remote cp garm must fire ArmGrenade");
             });
 
             Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>

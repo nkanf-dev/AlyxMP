@@ -19,9 +19,10 @@ local CFG = {
 }
 local S = {
     A = nil, W = nil, downed = false, dead = false, downUntil = 0, nextPulse = 0, filter = nil, speedMod = nil,
-    lastHpT = -100, lastHp = nil, revId = nil, revT0 = nil, revMsgT = 0,
+    lastHpT = -100, lastHp = nil, revId = nil, revT0 = nil, revMsgT = 0, revStep = 0, revPanel = nil, revAnchor = nil,
     healCd = {}, remote = {}, barns = {}, rally = nil, lastRallyAt = -100, wipeT0 = nil, wipeSent = false, wipeAck = false,
     pullUntil = -1, lastPick = nil, shareEnts = {}, seenSp = {}, vials = {}, lastToss = -100, spSeq = 0, lastConsumedAt = -100,
+    armedUntil = -1, armedEnts = {},
 }
 local function cfgOn(k) return S.A == nil or S.A.cfg == nil or S.A.cfg[k] ~= "0" end
 local function active() return S.A ~= nil and S.A.cfg ~= nil and S.A.cfg.mp == "1" end
@@ -130,14 +131,16 @@ local function resolveEnt(info, ent)
     if info.item and S.lastPick and IsValidEntity(S.lastPick.ent) and S.lastPick.ent:GetClassname() == info.item then return S.lastPick.ent end
     return nil
 end
-local function emitShare(ent, cls)
+local function emitShare(ent, cls, wasArmed)
     S.spSeq = (S.spSeq or 0) + 1
     local seq, pos, ang = S.spSeq, ent:GetAbsOrigin(), ent:GetAngles()
     local vel = (GetPhysVelocity and GetPhysVelocity(ent)) or Vector(0, 0, 0)
     local sx, sy, sz = f1(pos.x), f1(pos.y), f1(pos.z)
     local rx, ry, rz = math.floor(tonumber(sx) + 0.5), math.floor(tonumber(sy) + 0.5), math.floor(tonumber(sz) + 0.5)
-    stampExternal(ent, string.format("=amp_sp_%d_%d@%d,%d,%d", myId(), seq, rx, ry, rz))
+    local ref = string.format("=amp_sp_%d_%d@%d,%d,%d", myId(), seq, rx, ry, rz)
+    stampExternal(ent, ref)
     emitW("sp", seq, cls, sx, sy, sz, f1(ang.x), f1(ang.y), f1(ang.z), f1(vel.x), f1(vel.y), f1(vel.z))
+    if wasArmed then emitW("cp", "garm", ref) end
     note("Shared " .. CFG.ITEMS[cls])
 end
 local function vrHand(p, id)
@@ -231,22 +234,52 @@ local function tickAssist(now, p, m)
         local nearH = (h0 and IsValidEntity(h0) and ((h0:GetOrigin() - center):Length() <= CFG.HAND_D or handPressing(p, h0)))
             or (h1 and IsValidEntity(h1) and ((h1:GetOrigin() - center):Length() <= CFG.HAND_D or handPressing(p, h1)))
         if fwd:Dot((center - eye):Normalized()) >= 0.78 or nearH then
-            if S.revId ~= bestId then S.revId, S.revT0, S.revMsgT = bestId, now, 0 end
+            if S.revId ~= bestId then S.revId, S.revT0, S.revMsgT, S.revStep = bestId, now, 0, 0 end
             local req, el = hasVial and CFG.VIAL_T or CFG.REV_T, now - S.revT0
-            if now >= (S.revMsgT or 0) then
-                S.revMsgT = now + 0.4
-                note(string.format("Reviving %s (%d%%)", who(bestId), math.min(100, math.floor(el / req * 100))))
+            local pct = math.min(100, math.floor(el / req * 100))
+            local step = math.floor(pct / 25)
+            if step > (S.revStep or 0) and step < 4 then
+                S.revStep = step
+                pcall(StartSoundEventFromPosition, "PanoUI.Rollover", tpos)
+            end
+            local bars = math.floor(pct / 20)
+            local rmsg = string.format("<font color='#6ee79c'>REVIVING %s</font><br>[%s%s] %d%%",
+                escHtml(who(bestId)), string.rep("=", bars), string.rep(".", 5 - bars), pct)
+            local rpos = tpos + Vector(0, 0, 58)
+            if not (S.revPanel and IsValidEntity(S.revPanel) and S.revAnchor and IsValidEntity(S.revAnchor)) then
+                safeKill(S.revPanel); safeKill(S.revAnchor)
+                local d = rpos - eye; local yaw = math.deg(atan2(d.y, d.x))
+                S.revAnchor = SpawnEntityFromTableSynchronous("info_target", { targetname = CFG.PROP, origin = vstr(rpos) })
+                S.revPanel = SpawnEntityFromTableSynchronous("point_clientui_world_text_panel", {
+                    targetname = CFG.PROP, message = rmsg, dialog_layout_name = CFG.LAYOUT,
+                    width = "56", height = "12", panel_dpi = "32", horizontal_align = "1", vertical_align = "1",
+                    ignore_depth = "1", lit = "0", ignore_input = "1", exclude_from_save_games = "1",
+                    origin = vstr(rpos), angles = string.format("0 %.1f 90", yaw - 90),
+                })
+                if S.revAnchor and S.revPanel then S.revPanel:SetParent(S.revAnchor, ""); S.revYaw = yaw
+                else safeKill(S.revPanel); safeKill(S.revAnchor); S.revPanel, S.revAnchor = nil, nil end
+            else
+                local d = rpos - eye
+                S.revAnchor:SetAbsOrigin(rpos)
+                S.revAnchor:SetAngles(0, math.deg(atan2(d.y, d.x)) - (S.revYaw or 0), 0)
+                if S.revLastMsg ~= rmsg then S.revLastMsg = rmsg; DoEntFireByInstanceHandle(S.revPanel, "SetMessage", rmsg, 0, nil, nil) end
+            end
+            if (S.revMsgT or 0) == 0 then
+                S.revMsgT = now
+                note("Reviving " .. who(bestId) .. "...")
             end
             if el >= req then
                 local hp = hasVial and 50 or 30
                 emitW("cp", "rev", bestId, hp); S.remote[bestId].state, S.remote[bestId].hp = "ok", hp
                 pcall(StartSoundEventFromPosition, "HealthPen.Success01", tpos); note("Revived " .. who(bestId))
-                S.revId, S.revT0 = nil, nil
+                safeKill(S.revPanel); safeKill(S.revAnchor); S.revPanel, S.revAnchor, S.revLastMsg = nil, nil, nil
+                S.revId, S.revT0, S.revStep = nil, nil, 0
             end
             return
         end
     end
-    S.revId, S.revT0 = nil, nil
+    safeKill(S.revPanel); safeKill(S.revAnchor); S.revPanel, S.revAnchor, S.revLastMsg = nil, nil, nil
+    S.revId, S.revT0, S.revStep = nil, nil, 0
 end
 local function checkWipe(now, m)
     if not (S.A and S.A.cfg and S.A.cfg.role == "host") or S.wipeSent then return end
@@ -279,15 +312,16 @@ function M.Reset()
     local p = Entities and Entities:GetLocalPlayer()
     for id, b in pairs(S.barns) do destroyBeacon(b); S.barns[id] = nil end
     if S.rally then destroyBeacon(S.rally); S.rally = nil end
+    safeKill(S.revPanel); safeKill(S.revAnchor); S.revPanel, S.revAnchor = nil, nil
     exitDowned(p)
     if S.filter and IsValidEntity(S.filter) then safeKill(S.filter) end
     if S.speedMod and IsValidEntity(S.speedMod) then
         if p and IsValidEntity(p) then DoEntFireByInstanceHandle(S.speedMod, "ModifySpeed", "1.0", 0, p, p) end
         DoEntFireByInstanceHandle(S.speedMod, "Kill", "", 0.05, nil, nil)
     end
-    S.dead, S.filter, S.speedMod, S.lastHpT, S.lastHp, S.revId, S.revT0, S.revMsgT = false, nil, nil, -100, nil, nil, nil, 0
+    S.dead, S.filter, S.speedMod, S.lastHpT, S.lastHp, S.revId, S.revT0, S.revMsgT, S.revStep = false, nil, nil, -100, nil, nil, nil, 0, 0
     S.healCd, S.remote, S.barns, S.wipeT0, S.wipeSent, S.wipeAck = {}, {}, {}, nil, false, false
-    S.pullUntil, S.lastPick, S.shareEnts, S.seenSp, S.vials = -1, nil, {}, {}, {}
+    S.pullUntil, S.lastPick, S.shareEnts, S.seenSp, S.vials, S.armedUntil, S.armedEnts = -1, nil, {}, {}, {}, -1, {}
 end
 function M.IsDowned() return S.downed == true end
 function M.IsRemoteDown(id) return S.remote[id] ~= nil and S.remote[id].state == "down" end
@@ -325,6 +359,18 @@ function M.OnItemPickup(info, ent)
         if now <= S.pullUntil then S.shareEnts[ent] = true; S.pullUntil = -1 end
     end
 end
+function M.OnGrenadeArmed()
+    local now = Time()
+    S.armedUntil = now + 6.0
+    if S.W and S.W.vrHands then
+        for hid = 0, 1 do
+            local h = S.W.vrHands[hid]
+            if h and IsValidEntity(h) and h:GetClassname():sub(1, 17) == "item_hlvr_grenade" then
+                S.armedEnts[h] = now + 6.0
+            end
+        end
+    end
+end
 function M.OnItemConsumed()
     S.lastConsumedAt = Time()
     S.pullUntil = -1
@@ -337,20 +383,27 @@ function M.OnItemReleased(info, ent)
     if Time() - (S.lastConsumedAt or -100) < 0.25 then S.shareEnts[ent] = nil; return end
     local cls = ent:GetClassname()
     if not CFG.ITEMS[cls] then return end
-    local isShare = S.shareEnts[ent] == true or Time() <= S.pullUntil; S.shareEnts[ent] = nil
+    local now = Time()
+    local isGren = cls:sub(1, 17) == "item_hlvr_grenade"
+    local isArmed = isGren and ((S.armedEnts[ent] and now <= S.armedEnts[ent]) or now <= (S.armedUntil or -1))
+    S.armedEnts[ent] = nil
+    if isArmed then S.armedUntil = -1 end
+    local isShare = S.shareEnts[ent] == true or now <= S.pullUntil; S.shareEnts[ent] = nil
     if isShare then
         S.pullUntil = -1
         if S.A and S.A.core and S.A.core.SetThink then
-            local relAt = Time()
             S.A.core:SetThink(function()
                 if IsValidEntity(ent) and ent:GetMoveParent() == nil and (Time() - (S.lastConsumedAt or -100)) > 0.25 then
-                    emitShare(ent, cls)
+                    emitShare(ent, cls, isArmed)
                 end
                 return nil
             end, "amp_sp_" .. tostring(ent:GetEntityIndex()), 0.06)
         else
-            emitShare(ent, cls)
+            emitShare(ent, cls, isArmed)
         end
+    elseif isArmed and S.W and S.W.RefOf then
+        local ref = S.W.RefOf(ent)
+        if ref then emitW("cp", "garm", ref) end
     end
 end
 function M.TossItem(kind)
@@ -444,6 +497,14 @@ function M.Receive(from, kind, rest)
                 S.barns[from] = { pos = pos, name = who(from), expiresAt = Time() + CFG.BARN_TTL }
                 note("[BARNACLE! SHOOT IT!] " .. who(from)); pcall(StartSoundEventFromPosition, "PanoUI.SelectPositive", pos)
             else destroyBeacon(S.barns[from]); S.barns[from] = nil end
+        elseif sub == "garm" then
+            local ref = args[2]
+            if ref and S.W and S.W.Resolve then
+                local ge = S.W.Resolve(ref)
+                if ge and IsValidEntity(ge) and ge:GetClassname():sub(1, 17) == "item_hlvr_grenade" then
+                    DoEntFireByInstanceHandle(ge, "ArmGrenade", "", 0, nil, nil)
+                end
+            end
         elseif sub == "rally" then
             local pos = Vector(tonumber(args[2]) or 0, tonumber(args[3]) or 0, tonumber(args[4]) or 0)
             destroyBeacon(S.rally)

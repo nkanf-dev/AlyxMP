@@ -36,6 +36,8 @@ namespace AlyxMP
         public bool WantsMapSync;        // host side: a VR player waiting for the level + journal
         public bool IsVR;                // host side: as their last sync request / state said
         public string RosterMap;         // client side: what the host last told us
+        public int HealthPct = 100;      // synced via cp hp/down/dead/rev
+        public string CoopState = "ok";  // "ok", "low", "down", "dead"
         public uint VoiceUdpToken;       // host side: per-peer 32-bit UDP voice auth token
         // host side: per-message and per-world-verb rate buckets (see Session.Limits / WorldRateLimits)
         public readonly Dictionary<Msg, Bucket> Limits = new Dictionary<Msg, Bucket>();
@@ -52,6 +54,8 @@ namespace AlyxMP
         public string Name;
         public string Map;
         public int Ping;
+        public int HealthPct;
+        public string CoopState;
         public bool IsYou;
         public bool IsHost;
     }
@@ -720,6 +724,7 @@ namespace AlyxMP
                         double dx = tSt.X - pSt.X, dy = tSt.Y - pSt.Y, dz = tSt.Z - pSt.Z;
                         if (dx * dx + dy * dy + dz * dz > 260.0 * 260.0) return;
                     }
+                    TrackCoopTelemetry(p.Id, wp);
                     Broadcast(Msg.World, $"{p.Id}\t{wp}", p);
                     QueueWorld(p.Id, wp);
                     RecordJournal(p.Id, wp);
@@ -1117,7 +1122,10 @@ namespace AlyxMP
                     // nothing of it applies to ours while we're on another one
                     if (id != 0 && id != MyId && wp != null && (id == 1 || !Clean.HostOnlyWorld(wp))
                         && HostPlayer?.Last != null && HostPlayer.Last.Map == game.Map)
+                    {
+                        TrackCoopTelemetry(id, wp);
                         QueueWorld(id, wp);
+                    }
                     break;
                 case Msg.Notice:
                     Note(Clean.Chat(text));
@@ -1414,9 +1422,43 @@ namespace AlyxMP
             game.Send($"amp_chat {name} {text}");
         }
 
+        void TrackCoopTelemetry(int senderId, string payload)
+        {
+            if (string.IsNullOrEmpty(payload) || !payload.StartsWith("cp ")) return;
+            var a = payload.Split(' ');
+            if (a.Length < 3 || !players.TryGetValue(senderId, out var sp)) return;
+            switch (a[1])
+            {
+                case "hp":
+                    if (int.TryParse(a[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var hp))
+                    {
+                        sp.HealthPct = Math.Max(0, Math.Min(100, hp));
+                        if (sp.HealthPct > 15) sp.CoopState = sp.HealthPct < 75 ? "low" : "ok";
+                    }
+                    break;
+                case "down":
+                    sp.CoopState = "down";
+                    sp.HealthPct = Math.Min(sp.HealthPct, 15);
+                    break;
+                case "dead":
+                    sp.CoopState = "dead";
+                    sp.HealthPct = 0;
+                    break;
+                case "rev":
+                    if (a.Length >= 4 && int.TryParse(a[2], out var tid) && players.TryGetValue(tid, out var rp)
+                        && int.TryParse(a[3], out var rhp))
+                    {
+                        rp.HealthPct = Math.Max(16, Math.Min(100, rhp));
+                        rp.CoopState = rp.HealthPct < 75 ? "low" : "ok";
+                    }
+                    break;
+            }
+        }
+
         void OnLocalWorld(string payload)
         {
             if (!Active || MyId == 0) return;
+            TrackCoopTelemetry(MyId, payload);
             if (IsHost)
             {
                 Broadcast(Msg.World, $"{MyId}\t{payload}");
@@ -1940,6 +1982,8 @@ namespace AlyxMP
                 Name = p.Name.Replace('_', ' '),
                 Map = p.IsLocal ? game.Map : p.Map,
                 Ping = p.IsLocal ? -1 : p.PingMs,
+                HealthPct = p.HealthPct,
+                CoopState = p.CoopState,
                 IsYou = p.IsLocal,
                 IsHost = p.Id == host,
             }).ToList();
