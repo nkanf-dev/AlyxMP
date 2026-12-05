@@ -233,6 +233,21 @@ namespace AlyxMP.Verify
                 Assert(ReadBool(sharedLua, "AMP.World.IsHeld(_TEST_PROP)"), "held(e) must be true after item_pickup");
                 sharedLua.DoString("_MOCK.FireGameEvent('item_released', { entindex = _TEST_PROP:GetEntityIndex(), item = 'prop_physics', item_name = 'test_crate', vr_tip_attachment = 1 })");
                 Assert(!ReadBool(sharedLua, "AMP.World.IsHeld(_TEST_PROP)"), "held(e) must be false after item_released");
+
+                // VR pickup of item_hlvr_multitool shares us and equips via info_hlvr_equip_player
+                sharedLua.DoString(@"
+                    _TEST_MT = _MOCK.SpawnEntity('item_hlvr_multitool', { targetname = 'mt1', origin = '50 0 40' })
+                    _MOCK.ClearLogs()
+                    _MOCK.FireGameEvent('item_pickup', { entindex = _TEST_MT:GetEntityIndex(), item = 'item_hlvr_multitool', item_name = 'mt1', vr_tip_attachment = 1 })
+                    _MOCK.StepTime(0.05)
+                ");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w us ")), "VR multitool pickup should share us");
+                sharedLua.DoString("for _ = 1, 4 do _MOCK.StepTime(0.5) end; _MOCK.RunCommand('amp_w ~ 2 us ' .. AMP.World.RefOf(_TEST_MT)); _MOCK.StepTime(0.3)");
+                Assert(ReadNumber(sharedLua, "#_MOCK.EntitiesByClass('info_hlvr_equip_player')") >= 1, "Receiving us for item_hlvr_multitool in VR should spawn info_hlvr_equip_player");
+                sharedLua.DoString("_MOCK.RunCommand('amp_chat Guest !multitool'); _MOCK.StepTime(0.05)");
+                Assert(ReadNumber(sharedLua, "#_MOCK.EntitiesByClass('info_hlvr_equip_player')") == 1, "Client must ignore !multitool");
+                sharedLua.DoString("_MOCK.RunCommand('amp_cfg role host'); _MOCK.RunCommand('amp_give multitool'); _MOCK.RunCommand('amp_chat Host !multitool'); _MOCK.StepTime(0.05)");
+                Assert(ReadNumber(sharedLua, "#_MOCK.EntitiesByClass('info_hlvr_equip_player')") >= 3, "amp_give and host !multitool should spawn info_hlvr_equip_player");
             });
 
             Check("precache.lua precaches tool/upgrade .vmdls + materials/sprites/laserbeam.vmat & bluelaser1.vmat", () =>

@@ -1182,14 +1182,22 @@ local function runUses(now)
                     W.useQuiet[u.ref] = now + USE_SEEN
                     table.insert(W.replays, { pos = e:GetCenter(), untilT = now + 0.6 })
                     local p = Entities:GetLocalPlayer()
-                    if A.isVR and (questItem(e) or e:GetClassname():sub(1, 16) == "item_hlvr_weapon") then
-                        -- no wrist pockets (or NoVR's instant weapon pickup) in VR: put our copy right
-                        -- in front of us to grab
-                        local hmd = p:GetHMDAvatar()
-                        local eye = hmd and hmd:GetCenter() or p:EyePosition()
-                        local dir = (hmd or p):GetForwardVector()
-                        dir = Vector(dir.x, dir.y, 0):Normalized()
-                        e:SetAbsOrigin(eye + dir * 16 - Vector(0, 0, 16))
+                    if A.isVR and (questItem(e) or personalItem(e:GetClassname())) then
+                        if e:GetClassname() == "item_hlvr_multitool" then
+                            local eq = SpawnEntityFromTableSynchronous("info_hlvr_equip_player", { multitool = "1" })
+                            if eq then
+                                DoEntFireByInstanceHandle(eq, "EquipNow", "", 0, nil, nil)
+                                DoEntFireByInstanceHandle(eq, "Kill", "", 0.2, nil, nil)
+                            end
+                        elseif not e:GetMoveParent() then
+                            -- no wrist pockets (or NoVR's instant weapon pickup) in VR: put our copy right
+                            -- in front of us to grab
+                            local hmd = p:GetHMDAvatar()
+                            local eye = hmd and hmd:GetCenter() or p:EyePosition()
+                            local dir = (hmd or p):GetForwardVector()
+                            dir = Vector(dir.x, dir.y, 0):Normalized()
+                            e:SetAbsOrigin(eye + dir * 16 - Vector(0, 0, 16))
+                        end
                     else
                         DoEntFireByInstanceHandle(e, "RunScriptFile", "useextra", 0, p, p)
                     end
@@ -2278,6 +2286,15 @@ function W.OnVRPickup(info)
     W.vrHands[handId] = ent
     if ent and IsValidEntity(ent) then
         claimProp(ent)
+        local cls = ent:GetClassname()
+        if active() and (personalItem(cls) or questItem(ent)) then
+            local ref = refOf(ent)
+            local now = Time()
+            if now >= (W.useQuiet[ref] or 0) and now - (W.useSeen[ref] or -100) >= USE_SEEN then
+                W.useSeen[ref] = now
+                send("us", ref)
+            end
+        end
         local other = 1 - handId
         if W.vrPullSent[other] and W.info[ent] and W.vrPullSent[other] == W.info[ent].ref then
             clearVRPull(other)

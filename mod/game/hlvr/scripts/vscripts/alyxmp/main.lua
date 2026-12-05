@@ -1427,6 +1427,24 @@ function VR.updatePins(now, p)
     end
 end
 
+function VR.equipItem(what)
+    what = string.lower(tostring(what or ""))
+    local kv
+    if what == "multitool" then kv = { multitool = "1" }
+    elseif what == "flashlight" then kv = { flashlight = "1", flashlight_enabled = "1" }
+    elseif what == "pistol" then kv = { energygun = "1" }
+    elseif what == "shotgun" then kv = { shotgun = "1" }
+    elseif what == "smg" then kv = { rapidfire = "1" }
+    else return false end
+    local eq = SpawnEntityFromTableSynchronous("info_hlvr_equip_player", kv)
+    if eq then
+        DoEntFireByInstanceHandle(eq, "EquipNow", "", 0, nil, nil)
+        DoEntFireByInstanceHandle(eq, "Kill", "", 0.2, nil, nil)
+        return true
+    end
+    return false
+end
+
 function VR.placePin(origin, dir, ignoreEnt, now)
     now = now or Time()
     if not origin or not dir then return false end
@@ -2770,8 +2788,18 @@ reg("amp_msg", function(secs, ...)
     A.Note(displayName(table.concat({ ... }, " ")))
 end)
 
+reg("amp_give", function(what)
+    VR.equipItem(what)
+end)
+
 reg("amp_chat", function(name, ...)
-    A.Feed(displayName(name) .. ": " .. table.concat({ ... }, " "))
+    local txt = table.concat({ ... }, " ")
+    A.Feed(displayName(name) .. ": " .. txt)
+    if A.cfg.role == "host" and (txt == "!multitool" or txt == "!give multitool") then
+        VR.equipItem("multitool")
+    elseif A.cfg.role == "host" and txt == "!flashlight" then
+        VR.equipItem("flashlight")
+    end
 end)
 
 -- dim the world the way the game does when it pauses (a screen fade that stays until faded back)

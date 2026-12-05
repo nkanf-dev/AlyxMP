@@ -1272,6 +1272,7 @@ namespace AlyxMP
             "/tp <player>  -  teleport yourself to them",
             "/stuck  -  reload into the host's world, next to them",
             "/checkpoint  -  everyone back to the host's last checkpoint",
+            "/give <multitool|flashlight|pistol|shotgun|smg>  -  equip host (then sync world)",
         };
 
         /// <summary>Chat commands typed here (in the launcher or with Y in game).</summary>
@@ -1292,6 +1293,8 @@ namespace AlyxMP
                     break;
                 case "/tp":
                 case "/checkpoint":
+                case "/give":
+                case "/multitool":
                     // the host knows where everyone is and can move anyone
                     if (IsHost) HostCommand(Me, cmd);
                     else server?.Send(Msg.Chat, cmd);
@@ -1326,6 +1329,21 @@ namespace AlyxMP
                     break;
                 case "/tp":
                     Teleport(from, args);
+                    break;
+                case "/multitool":
+                    if (!from.IsLocal) { Reply(from, "Only the host can grant equipment."); return; }
+                    game.Send("amp_give multitool");
+                    Note("Equipped multitool. Click SEND MY WORLD TO ALL to share with teammates.");
+                    break;
+                case "/give":
+                    if (!from.IsLocal) { Reply(from, "Only the host can grant equipment."); return; }
+                    var item = args.Trim().ToLowerInvariant();
+                    if (item == "multitool" || item == "flashlight" || item == "pistol" || item == "shotgun" || item == "smg")
+                    {
+                        game.Send("amp_give " + item);
+                        Note($"Equipped {item}. Click SEND MY WORLD TO ALL to share with teammates.");
+                    }
+                    else Reply(from, "Use /give <multitool|flashlight|pistol|shotgun|smg>.");
                     break;
                 default:
                     foreach (var line in CommandHelp) Reply(from, line);

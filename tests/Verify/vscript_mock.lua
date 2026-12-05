@@ -1174,6 +1174,14 @@ function _MOCK.FindAmp(prefix)
     return out
 end
 
+function _MOCK.EntitiesByClass(cls)
+    local out = {}
+    for _, e in ipairs(_MOCK.entities) do
+        if e._alive and e:GetClassname() == cls then table.insert(out, e) end
+    end
+    return out
+end
+
 function _MOCK.SetDigitalAction(lit, action, on)
     local l = tonumber(lit)
     local a = tonumber(action)
