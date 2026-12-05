@@ -228,7 +228,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.12.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.13.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -892,6 +892,16 @@ namespace AlyxMP.Verify
                 ");
                 Assert(ReadNumber(sharedLua, "_MOCK.player._speedMod or 1") == 1.0, "Late cp rev during clutch hold must restore player_speedmod to 1.0");
                 Assert(ReadStr(sharedLua, "_MOCK.player._damageFilter") == "", "Late cp rev during clutch hold must clear amp_down_nodmg");
+
+                // Entering clutch bleedout hold (S.dead=true, hp=12) must NOT flicker Assist hl state back to low!
+                sharedLua.DoString(@"
+                    _MOCK.player:SetHealth(12); _MOCK.FireGameEvent('player_hurt', { health = 12 })
+                    for _ = 1, 63 do _MOCK.StepTime(0.5) end
+                    _MOCK.ClearLogs()
+                    AMP.Assist.OnPlayerHealth(_MOCK.player, 12)
+                ");
+                Assert(ReadBool(sharedLua, "AMP.Coop.IsDead()"), "30s bleedout with live mate must set IsDead() == true");
+                Assert(!ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w hl low ")), "Clutch-hold S.dead must never emit hl low beacon");
 
                 // [I-1] func_physical_button OnPressed replay must silence OnIn/OnOut echo!
                 sharedLua.DoString(@"

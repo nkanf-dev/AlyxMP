@@ -115,8 +115,9 @@ namespace AlyxMP
             voice.LevelChanged = lvl => consoleForm.SetMicLevel(lvl);
             voice.SpeakingChanged = (id, spk) =>
             {
-                speakingMap[id] = spk;
-                if (session.Active) session.NotifySpeaking(id == 0 ? session.MyId : id, spk);
+                int sid = id == 0 ? session.MyId : id;
+                if (sid > 0) speakingMap[sid] = spk;
+                if (session.Active) session.NotifySpeaking(sid, spk);
             };
             voice.StatusChanged = () => Ui(RefreshState);
 
@@ -686,6 +687,7 @@ namespace AlyxMP
 
         void LeaveSession()
         {
+            speakingMap.Clear();
             session.Stop();
             if (mappedPort != 0)
             {

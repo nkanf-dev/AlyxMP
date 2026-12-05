@@ -345,6 +345,7 @@ function M.Reset()
     S.pullUntil, S.lastPick, S.shareEnts, S.seenSp, S.vials, S.armedUntil, S.armedEnts = -1, nil, {}, {}, {}, -1, {}
 end
 function M.IsDowned() return S.downed == true end
+function M.IsDead() return S.dead == true end
 function M.IsRemoteDown(id) return S.remote[id] ~= nil and S.remote[id].state == "down" end
 function M.GetRemoteStatus(id)
     local st = S.remote[id]

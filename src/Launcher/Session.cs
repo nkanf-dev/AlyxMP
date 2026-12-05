@@ -1192,6 +1192,7 @@ namespace AlyxMP
                 return;
             }
             Log?.Invoke($"Loading the host's world ({data.Length / 1024} KB)...");
+            ResetCoopTelemetry();
             usedClientSaveDir = true;
             game.Send($"save_set_subdirectory {ClientSaveDir}");
             game.Send("amp_unload");
@@ -1224,6 +1225,7 @@ namespace AlyxMP
             pendingMap = map;
             pendingJournal = entries;
             Log?.Invoke($"Loading {map} and catching up on {entries.Count} things the others did...");
+            ResetCoopTelemetry();
             game.Send("amp_unload");
             game.Send($"map {map}");
             placeAfterLoad = true;
@@ -1318,9 +1320,20 @@ namespace AlyxMP
         /// The host reloaded a save (died, or loaded one by hand): everyone else is now ahead of the host's
         /// world, so bring them back in line. A joining player loading the host's save lands here too, harmlessly.
         /// </summary>
+        void ResetCoopTelemetry()
+        {
+            foreach (var pl in players.Values)
+            {
+                pl.HealthPct = 100;
+                pl.CoopState = "ok";
+            }
+            Publish();
+        }
+
         void OnLocalSaveLoaded()
         {
             if (!Active || !IsHost) return;
+            ResetCoopTelemetry();
             journal.Clear();
             journalMap = game.Map;
             var others = players.Values.Where(p => p.Conn != null).ToList();
@@ -1398,7 +1411,17 @@ namespace AlyxMP
             if (Active && map != "startup") game.Send("amp_msg 6 Press_Y_to_chat");
             if (!Active || IsHost || !placeAfterLoad) return;
             var host = HostPlayer;
-            if (host?.Last == null || host.Last.Map != map) return;
+            if (host?.Last == null) return;
+            if (host.Last.Map != map)
+            {
+                if (!IsAdjacentScriptedTransition(map, host.Last.Map))
+                {
+                    placeAfterLoad = false;
+                    syncing = false;
+                    quietUntil = DateTime.UtcNow;
+                }
+                return;
+            }
             placeAfterLoad = false;
             syncing = false;
             mismatchSince = null;
@@ -1564,7 +1587,7 @@ namespace AlyxMP
             "/tp <player> to <player>  -  teleport anyone to anyone (\"me\" works as a name)",
             "/tp <player>  -  teleport yourself to them",
             "/unstuck  -  nudge out of stuck geometry (or /stuck to resync host world)",
-            "/toss <pistol|shotgun|smg|health|grenade>  -  toss shared ammo/item to teammates",
+            "/toss <pistol|shotgun|smg|health|grenade|xen>  -  toss shared ammo/item to teammates",
             "/resync | /save | /panel  -  resync world, save co-op, or toggle VR panel",
             "/rally | /gather  -  drop a squad rally beacon / (host) bring teammates here",
             "/checkpoint | /give <item> | /map <level> | /kick <player> | /ping  -  co-op tools",
@@ -1794,6 +1817,7 @@ namespace AlyxMP
         void DoCheckpoint(string who)
         {
             if (!IsHost) return;
+            ResetCoopTelemetry();
             var msg = $"{who} restarted everyone from the last checkpoint";
             Note(msg);
             Broadcast(Msg.Notice, msg);

@@ -589,7 +589,7 @@ namespace AlyxMP
                 "  /tp <player> [to <player>]   Teleport yourself or another player (host)",
                 "  /stuck                       Reload into host world next to host",
                 "  /unstuck                     Run safe local hull-trace unstuck nudge",
-                "  /toss <item>                 Toss shared item (pistol|shotgun|smg|health|grenade)",
+                "  /toss <item>                 Toss shared item (pistol|shotgun|smg|health|grenade|xen)",
                 "  /panel [open|close|toggle]   Toggle or control the in-VR world panel",
                 "  /checkpoint                  Reload everyone to host's last checkpoint",
                 "  /give <item>                 Equip host (multitool|flashlight|pistol|shotgun|smg)",

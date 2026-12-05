@@ -489,7 +489,7 @@ function M.OnPlayerHealth(p, hp)
     if hp == nil then hp = p:GetHealth() end
     local now = Time()
 
-    local coopDown = S.A and S.A.Coop and S.A.Coop.IsDowned and S.A.Coop.IsDowned()
+    local coopDown = S.A and S.A.Coop and ((S.A.Coop.IsDowned and S.A.Coop.IsDowned()) or (S.A.Coop.IsDead and S.A.Coop.IsDead()))
     if hp <= 0 or coopDown then
         if hp <= 0 and not S.wasDead then
             S.wasDead = true
@@ -670,56 +670,26 @@ function M.Receive(from, kind, rest)
     local name = senderName(from)
     local pos = Vector(x, y, z)
 
-    if state == "down" then
+    if state == "down" or state == "low" then
         local existing = S.beacons[from]
-        if existing and existing.state ~= "down" then destroyBeacon(existing) end
+        if existing and existing.state ~= state then destroyBeacon(existing); existing = nil end
         S.beacons[from] = {
-            state = "down",
-            name = name,
-            pos = pos,
-            createdAt = now,
-            expiresAt = now + CFG.BEACON_DOWN_TTL,
-            panel = existing and existing.state == "down" and existing.panel or nil,
-            anchor = existing and existing.state == "down" and existing.anchor or nil,
-            beam = existing and existing.state == "down" and existing.beam or nil,
-            b0 = existing and existing.state == "down" and existing.b0 or nil,
-            b1 = existing and existing.state == "down" and existing.b1 or nil,
-            yaw = existing and existing.state == "down" and existing.yaw or nil,
-            msg = existing and existing.state == "down" and existing.msg or nil,
-            scale = existing and existing.state == "down" and existing.scale or nil,
-            color = existing and existing.state == "down" and existing.color or nil,
+            state = state, name = name, pos = pos, createdAt = now,
+            expiresAt = now + (state == "down" and CFG.BEACON_DOWN_TTL or CFG.BEACON_LOW_TTL),
+            panel = existing and existing.panel or nil, anchor = existing and existing.anchor or nil,
+            beam = existing and existing.beam or nil, b0 = existing and existing.b0 or nil, b1 = existing and existing.b1 or nil,
+            yaw = existing and existing.yaw or nil, msg = existing and existing.msg or nil,
+            scale = existing and existing.scale or nil, color = existing and existing.color or nil,
         }
-        local ck = tostring(from) .. "_down"
+        local ck = tostring(from) .. "_" .. state
         if now >= (S.alertCooldown[ck] or 0) then
-            S.alertCooldown[ck] = now + 5.0
-            if S.A and S.A.cfg and S.A.cfg.cooprevive == "0" then
-                note("[!] " .. name .. " is DOWN!")
+            S.alertCooldown[ck] = now + (state == "down" and 5.0 or 8.0)
+            if state == "down" then
+                if S.A and S.A.cfg and S.A.cfg.cooprevive == "0" then note("[!] " .. name .. " is DOWN!") end
+                pcall(StartSoundEventFromPosition, "PanoUI.SelectPositive", pos)
+            else
+                note("[!] " .. name .. " has LOW HP!")
             end
-            pcall(StartSoundEventFromPosition, "PanoUI.SelectPositive", pos)
-        end
-    elseif state == "low" then
-        local existing = S.beacons[from]
-        if existing and existing.state ~= "low" then destroyBeacon(existing) end
-        S.beacons[from] = {
-            state = "low",
-            name = name,
-            pos = pos,
-            createdAt = now,
-            expiresAt = now + CFG.BEACON_LOW_TTL,
-            panel = existing and existing.state == "low" and existing.panel or nil,
-            anchor = existing and existing.state == "low" and existing.anchor or nil,
-            beam = existing and existing.state == "low" and existing.beam or nil,
-            b0 = existing and existing.state == "low" and existing.b0 or nil,
-            b1 = existing and existing.state == "low" and existing.b1 or nil,
-            yaw = existing and existing.state == "low" and existing.yaw or nil,
-            msg = existing and existing.state == "low" and existing.msg or nil,
-            scale = existing and existing.state == "low" and existing.scale or nil,
-            color = existing and existing.state == "low" and existing.color or nil,
-        }
-        local ck = tostring(from) .. "_low"
-        if now >= (S.alertCooldown[ck] or 0) then
-            S.alertCooldown[ck] = now + 8.0
-            note("[!] " .. name .. " has LOW HP!")
         end
     elseif state == "ok" then
         local existing = S.beacons[from]
