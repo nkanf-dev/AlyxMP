@@ -7,7 +7,8 @@ local CFG = {
     BLEED = 30.0, PULSE = 2.0, WIPE = 2.0, REV_D = 96.0, HAND_D = 56.0, REV_T = 2.5, VIAL_T = 1.8,
     HEAL_D = 44.0, HEAL_CD = 4.0, HEAL_AMT = 30, TOSS_CD = 1.0, PULL_WIN = 2.0, BARN_TTL = 20.0,
     ITEMS = {
-        item_hlvr_clip_energygun = "Pistol Clip", item_hlvr_clip_shotgun_single = "Shotgun Shell",
+        item_hlvr_clip_energygun = "Pistol Clip", item_hlvr_clip_energygun_multiple = "Pistol Clips",
+        item_hlvr_clip_shotgun_single = "Shotgun Shell",
         item_hlvr_clip_shotgun_multiple = "Shotgun Shells", item_hlvr_clip_rapidfire = "SMG Power Cell",
         item_healthvial = "Health Pen", item_hlvr_grenade_frag = "Frag Grenade", item_hlvr_grenade_xen = "Xen Grenade",
     },
@@ -307,6 +308,17 @@ function M.Init(A, W)
     S.A, S.W = A or AMP, W or ((A or AMP) and (A or AMP).World)
     if S.A then S.A.Coop = M end
     M.Reset()
+end
+function M.RemovePeer(id)
+    id = tonumber(id)
+    if not id then return end
+    if S.barns[id] then destroyBeacon(S.barns[id]); S.barns[id] = nil end
+    S.remote[id] = nil
+    S.healCd[id] = nil
+    if S.revId == id then
+        safeKill(S.revPanel); safeKill(S.revAnchor); S.revPanel, S.revAnchor, S.revLastMsg = nil, nil, nil
+        S.revId, S.revT0, S.revStep = nil, nil, 0
+    end
 end
 function M.Reset()
     local p = Entities and Entities:GetLocalPlayer()

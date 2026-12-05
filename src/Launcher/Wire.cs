@@ -239,6 +239,7 @@ namespace AlyxMP
         static readonly HashSet<string> ShareableSpawnClasses = new HashSet<string>
         {
             "item_hlvr_clip_energygun",
+            "item_hlvr_clip_energygun_multiple",
             "item_hlvr_clip_shotgun_single",
             "item_hlvr_clip_shotgun_multiple",
             "item_hlvr_clip_rapidfire",

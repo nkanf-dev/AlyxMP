@@ -15,7 +15,7 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.4.0"
+A.VERSION = "1.5.0"
 A.PROTO = 6
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
@@ -903,6 +903,8 @@ local function removePuppet(id)
         VR.destroyPin(A.pins[id])
         A.pins[id] = nil
     end
+    if A.Assist and A.Assist.RemovePeer then pcall(A.Assist.RemovePeer, id) end
+    if A.Coop and A.Coop.RemovePeer then pcall(A.Coop.RemovePeer, id) end
     local pp = A.puppets[id]
     if not pp then return end
     destroyPuppetEnts(pp)

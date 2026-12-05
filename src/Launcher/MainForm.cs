@@ -389,9 +389,10 @@ namespace AlyxMP
             playerList.BackColor = Theme.Field;
             playerList.ForeColor = Theme.Text;
             playerList.OwnerDraw = true;
-            playerList.Columns.Add("Name", 190);
-            playerList.Columns.Add("Level", 150);
-            playerList.Columns.Add("Ping", 66);
+            playerList.Columns.Add("Name", 168);
+            playerList.Columns.Add("Level", 124);
+            playerList.Columns.Add("HP", 58);
+            playerList.Columns.Add("Ping", 60);
             playerList.DrawColumnHeader += (s, e) =>
             {
                 using (var b = new SolidBrush(Theme.PanelHi)) e.Graphics.FillRectangle(b, e.Bounds);
@@ -401,7 +402,15 @@ namespace AlyxMP
             playerList.DrawItem += (s, e) => { };
             playerList.DrawSubItem += (s, e) =>
             {
-                var color = e.ColumnIndex == 0 && e.Item.Tag is PlayerView pv && pv.IsYou ? Theme.Accent : Theme.Text;
+                var pv = e.Item.Tag as PlayerView;
+                var color = Theme.Text;
+                if (e.ColumnIndex == 0 && pv != null && pv.IsYou) color = Theme.Accent;
+                else if (e.ColumnIndex == 2 && pv != null)
+                {
+                    if (pv.CoopState == "down" || pv.CoopState == "dead") color = Theme.Bad;
+                    else if (pv.HealthPct < 75) color = Theme.Accent;
+                    else color = Theme.Good;
+                }
                 TextRenderer.DrawText(e.Graphics, e.SubItem.Text, Theme.Ui, Rectangle.Inflate(e.Bounds, -4, 0), color,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
             };
@@ -874,7 +883,8 @@ namespace AlyxMP
                 foreach (var p in rows)
                 {
                     var name = p.Name + (p.IsYou && p.IsHost ? " (you, host)" : p.IsYou ? " (you)" : p.IsHost ? " (host)" : "");
-                    var item = new ListViewItem(new[] { name, p.Map ?? "-", p.Ping >= 0 ? p.Ping + " ms" : "" }) { Tag = p };
+                    var hp = p.CoopState == "down" ? "DOWN" : p.CoopState == "dead" ? "DEAD" : p.HealthPct + "%";
+                    var item = new ListViewItem(new[] { name, p.Map ?? "-", hp, p.Ping >= 0 ? p.Ping + " ms" : "" }) { Tag = p };
                     playerList.Items.Add(item);
                 }
                 playerList.EndUpdate();
@@ -910,7 +920,8 @@ namespace AlyxMP
         }
 
         static bool SameRow(ListViewItem item, PlayerView p) =>
-            item.Tag is PlayerView old && old.Id == p.Id && old.Name == p.Name && old.Map == p.Map && old.Ping == p.Ping && old.IsHost == p.IsHost;
+            item.Tag is PlayerView old && old.Id == p.Id && old.Name == p.Name && old.Map == p.Map && old.Ping == p.Ping
+            && old.HealthPct == p.HealthPct && old.CoopState == p.CoopState && old.IsHost == p.IsHost;
 
         static void SetStatus(Label label, string text, Color color)
         {

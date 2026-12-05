@@ -752,6 +752,15 @@ function M.Init(A, W)
     M.Reset()
 end
 
+function M.RemovePeer(id)
+    id = tonumber(id)
+    if not id then return end
+    if S.beacons[id] then
+        destroyBeacon(S.beacons[id])
+        S.beacons[id] = nil
+    end
+end
+
 function M.Reset()
     for id, b in pairs(S.beacons) do
         destroyBeacon(b)

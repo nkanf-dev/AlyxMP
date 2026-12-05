@@ -195,6 +195,7 @@ namespace AlyxMP.Verify
                 Assert(Clean.GuestWorld("cp rally 10 20 30", out _) == "cp rally 10 20 30", "Valid cp rally failed");
                 Assert(Clean.GuestWorld("cp garm =amp_sp_2_1@10,20,30", out _) == "cp garm =amp_sp_2_1@10,20,30", "Valid cp garm failed");
                 Assert(Clean.GuestWorld("cp garm badref", out _) == null, "cp garm without @x,y,z must fail");
+                Assert(Clean.GuestWorld("sp 2 item_hlvr_clip_energygun_multiple 10 20 30 0 0 0 10 0 10", out _) != null, "4-pack pistol clip sharing must pass");
                 Assert(Clean.GuestWorld("cp wipe 1", out _) == null, "GuestWorld('cp wipe 1') must be rejected");
                 Assert(Clean.HostOnlyWorld("cp wipe 1"), "HostOnlyWorld('cp wipe 1') must be true");
                 Assert(Clean.GuestWorld("sp 1 item_hlvr_clip_energygun 10 20 30 0 90 0 120 0 40", out var spWhere) != null && Math.Abs(spWhere[0] - 10) < 0.01, "Valid sp failed");
@@ -227,7 +228,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.4.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.5.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -794,6 +795,12 @@ namespace AlyxMP.Verify
                     _MOCK.StepTime(0.05)
                 ");
                 Assert(ReadBool(sharedLua, "(function() for _, e in ipairs(_MOCK.entFires) do if e.input == 'ArmGrenade' then return true end end return false end)()"), "Remote cp garm must fire ArmGrenade");
+
+                // Leaving peer (amp_rm) must immediately clear downed/barnacle beacons and remote coop state
+                sharedLua.DoString("_MOCK.RunCommand('amp_p 3 LeavingMate'); _MOCK.RunCommand('amp_w ~ 3 cp down 50 50 0'); _MOCK.RunCommand('amp_w ~ 3 cp barn 1 50 50 0'); _MOCK.StepTime(0.1)");
+                Assert(ReadBool(sharedLua, "AMP.Coop.IsRemoteDown(3)"), "Peer 3 should be tracked as down before leave");
+                sharedLua.DoString("_MOCK.RunCommand('amp_rm 3'); _MOCK.StepTime(0.05)");
+                Assert(!ReadBool(sharedLua, "AMP.Coop.IsRemoteDown(3)"), "amp_rm 3 must clear Coop remote state and beacons immediately");
             });
 
             Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>
