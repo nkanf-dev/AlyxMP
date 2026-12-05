@@ -15,7 +15,7 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.8.0"
+A.VERSION = "1.9.0"
 A.PROTO = 6
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
@@ -1118,6 +1118,12 @@ end
 -- Switching guns puts the one in her hand away first (the SMG and the others never overlap).
 local function updateWeapon(pp, now, dt, want, reloading, vrHand, upFlags)
     if not WEAPONS[want] then want = 0 end
+    if reloading and not pp.reloadPrev and want >= 1 and want <= 3 then
+        local rsnd = (want == 1 and "Pistol.ClipInsert") or (want == 2 and "Shotgun.LoadShell") or "RapidFire.ClipAttached"
+        local org = (pp.weaponEnt and IsValidEntity(pp.weaponEnt) and pp.weaponEnt:GetAbsOrigin())
+            or (pp.rig and IsValidEntity(pp.rig) and pp.rig:GetAbsOrigin())
+        if org then pcall(StartSoundEventFromPosition, rsnd, org) end
+    end
     local two = GUNS.twoHand(pp, now, dt, want, reloading)
     local one = GUNS.oneHand(pp, now, want, reloading)
     pp.reloadPrev = reloading

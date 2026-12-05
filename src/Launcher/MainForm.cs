@@ -392,10 +392,10 @@ namespace AlyxMP
             playerList.BackColor = Theme.Field;
             playerList.ForeColor = Theme.Text;
             playerList.OwnerDraw = true;
-            playerList.Columns.Add("Name", 168);
-            playerList.Columns.Add("Level", 124);
-            playerList.Columns.Add("HP", 58);
-            playerList.Columns.Add("Ping", 60);
+            playerList.Columns.Add("Name", 164);
+            playerList.Columns.Add("Level", 122);
+            playerList.Columns.Add("HP", 56);
+            playerList.Columns.Add("Ping", 64);
             playerList.DrawColumnHeader += (s, e) =>
             {
                 using (var b = new SolidBrush(Theme.PanelHi)) e.Graphics.FillRectangle(b, e.Bounds);

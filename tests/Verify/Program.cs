@@ -228,7 +228,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.8.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.9.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -850,6 +850,26 @@ namespace AlyxMP.Verify
                 ");
                 Assert(ReadNumber(sharedLua, "_MOCK.player._speedMod or 1") == 1.0, "cp wipe must restore player_speedmod to 1.0");
                 Assert(ReadStr(sharedLua, "_MOCK.player._damageFilter") == "", "cp wipe must clear amp_down_nodmg");
+
+                // func_physical_button OnIn/OnOut IO sync + remote VR reload 3D soundevent
+                sharedLua.DoString(@"
+                    _BTN = _MOCK.SpawnEntity('func_physical_button', { targetname = 'btn1', origin = '20 0 40' })
+                    _MOCK.player:SetOrigin(Vector(0, 0, 0)); AMP.World.Start(); _MOCK.ClearLogs()
+                    _BTN:FireOutput('OnIn', _MOCK.player, _BTN, '', 0)
+                    _BTN:FireOutput('OnOut', _MOCK.player, _BTN, '', 0)
+                    _MOCK.StepTime(0.05)
+                ");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.Contains("io =btn1@") && l.EndsWith(" OnIn")), "func_physical_button OnIn must emit io OnIn");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.Contains("io =btn1@") && l.EndsWith(" OnOut")), "func_physical_button OnOut must emit io OnOut");
+
+                sharedLua.DoString(@"
+                    _MOCK.sounds = {}; _MOCK.RunCommand('amp_p 6 Reloader')
+                    _MOCK.RunCommand('amp_s 6 a2_pistol 1.0 100 0 0 0 0 64 1 1')
+                    _MOCK.StepTime(0.1)
+                    _MOCK.RunCommand('amp_s 6 a2_pistol 1.2 100 0 0 0 0 64 17 1')
+                    _MOCK.StepTime(0.25)
+                ");
+                Assert(ReadBool(sharedLua, "(function() for _, s in ipairs(_MOCK.sounds) do if s.snd == 'Pistol.ClipInsert' then return true end end return false end)()"), "Remote pistol reload must trigger Pistol.ClipInsert soundevent");
             });
 
             Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>
