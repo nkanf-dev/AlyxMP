@@ -354,10 +354,10 @@ namespace AlyxMP
             };
             voicePttCheck.Location = new Point(14, 300);
             var voiceVolLabel = Theme.Label("Vol");
-            voiceVolLabel.Location = new Point(104, 303);
-            voiceVolInput.SetBounds(132, 300, 54, 22);
+            voiceVolLabel.Location = new Point(114, 303);
+            voiceVolInput.SetBounds(140, 300, 52, 22);
             var voiceMicLabel = Theme.Label("Mic");
-            voiceMicLabel.Location = new Point(194, 303);
+            voiceMicLabel.Location = new Point(198, 303);
             voiceMicCombo.SetBounds(224, 299, 126, 23);
             voiceCfgBtn.SetBounds(354, 299, 42, 23);
             voiceCfgBtn.Click += (s, e) => OpenVoiceSettings();
@@ -392,8 +392,8 @@ namespace AlyxMP
             playerList.BackColor = Theme.Field;
             playerList.ForeColor = Theme.Text;
             playerList.OwnerDraw = true;
-            playerList.Columns.Add("Name", 164);
-            playerList.Columns.Add("Level", 122);
+            playerList.Columns.Add("Name", 166);
+            playerList.Columns.Add("Level", 124);
             playerList.Columns.Add("HP", 56);
             playerList.Columns.Add("Ping", 64);
             playerList.DrawColumnHeader += (s, e) =>
@@ -477,7 +477,7 @@ namespace AlyxMP
             voiceMuteCheck.Checked = settings.VoiceMuted;
             voicePosCheck.Checked = settings.VoicePositional;
             voicePttCheck.Checked = settings.VoicePtt;
-            voicePttCheck.Text = "PTT (" + VoiceSettingsForm.PttKeyLabel(settings.VoicePttKey) + ")";
+            voicePttCheck.Text = "PTT (" + VoiceSettingsForm.PttShortLabel(settings.VoicePttKey) + ")";
             voiceVolInput.Value = Math.Max(0, Math.Min(200, settings.VoiceVolume));
             int micIdx = settings.VoiceInputDevice + 1;
             if (micIdx >= 0 && micIdx < voiceMicCombo.Items.Count) voiceMicCombo.SelectedIndex = micIdx;

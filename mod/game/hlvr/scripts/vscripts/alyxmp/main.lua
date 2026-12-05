@@ -15,7 +15,7 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.9.0"
+A.VERSION = "1.10.0"
 A.PROTO = 6
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
@@ -199,19 +199,41 @@ local function weaponFromName(s)
     return 0
 end
 
--- NoVR keeps its flashlight in flashlight_ent; in VR it attaches as hlvr_flashlight_attachment (or item_hlvr_prop_flashlight)
-local function localFlashlightOn()
+local VR_FLASHLIGHT_MAPS = {
+    a2_headcrabs_tunnel = true, a2_drainage = true,
+    a3_hotel_interior_rooftop = true, a3_distillery = true,
+    a4_c17_tanker_yard = true, a4_c17_zoo = true,
+}
+
+local function entOwnedByHmd(e, p, hmd)
+    local cur = e
+    for _ = 1, 4 do
+        cur = cur and cur.GetMoveParent and cur:GetMoveParent() or nil
+        if not (cur and IsValidEntity(cur)) then return false end
+        if cur == p or (hmd and cur == hmd) then return true end
+    end
+    return false
+end
+
+-- NoVR keeps its flashlight in flashlight_ent; in VR check local player ownership + dark-zone activation
+local function localFlashlightOn(p)
     if not IS_VR then
         local e = rawget(_G, "flashlight_ent")
         return e ~= nil and IsValidEntity(e)
     end
-    for _, cls in ipairs({ "hlvr_flashlight_attachment", "item_hlvr_prop_flashlight" }) do
-        local f = Entities:FindByClassname(nil, cls)
+    local hmd = p and p.GetHMDAvatar and p:GetHMDAvatar() or nil
+    if not (hmd and IsValidEntity(hmd)) then return false end
+    if A.vrFlashlight or VR_FLASHLIGHT_MAPS[A.map] then
+        local f = Entities:FindByClassname(nil, "hlvr_flashlight_attachment")
         while f and IsValidEntity(f) do
-            local par = f:GetMoveParent()
-            if par and IsValidEntity(par) then return true end
-            f = Entities:FindByClassname(f, cls)
+            if entOwnedByHmd(f, p, hmd) and (A.map ~= "a2_headcrabs_tunnel" or A.vrFlashlight) then return true end
+            f = Entities:FindByClassname(f, "hlvr_flashlight_attachment")
         end
+    end
+    local f2 = Entities:FindByClassname(nil, "item_hlvr_prop_flashlight")
+    while f2 and IsValidEntity(f2) do
+        if entOwnedByHmd(f2, p, hmd) then return true end
+        f2 = Entities:FindByClassname(f2, "item_hlvr_prop_flashlight")
     end
     return false
 end
@@ -608,6 +630,7 @@ A.lastHandSend = -100
 A.lastHandSent = nil
 A.lastShotEmit = -100
 A.vrWeapon = A.vrWeapon or 0
+A.vrFlashlight = A.vrFlashlight or false
 A.vrLeftPrimary = A.vrLeftPrimary or false
 A.vrLaser = A.vrLaser or false
 A.vrLaserOff = A.vrLaserOff or false
@@ -2658,7 +2681,7 @@ local function sendLocalState(now, p)
     if IS_VR then flags = flags + 1 end
     if eyeh < 48 then flags = flags + 2 end
     if p:GetHealth() <= 0 then flags = flags + 4 end
-    if localFlashlightOn() then flags = flags + 8 end
+    if localFlashlightOn(p) then flags = flags + 8 end
     local reloading = (not IS_VR and (A.vmSeq or ""):find("reload") ~= nil)
         or (IS_VR and now < (A.vrReloadUntil or 0))
     if reloading then flags = flags + 16 end
@@ -3118,6 +3141,8 @@ listen("player_retrieved_backpack_clip", function() if A.Coop and A.Coop.OnBackp
 listen("player_removed_item_from_itemholder", function(info) if A.Coop and A.Coop.OnWristItemRemoved and mpActive() then A.Coop.OnWristItemRemoved(info) end end)
 listen("player_armed_grenade", function() if A.Coop and A.Coop.OnGrenadeArmed and mpActive() then A.Coop.OnGrenadeArmed() end end)
 listen("player_health_pen_used", function() if A.Coop and A.Coop.OnHealthPenUsed and mpActive() then A.Coop.OnHealthPenUsed() end end)
+listen("player_attached_flashlight", function() A.vrFlashlight = true end)
+listen("player_picked_up_flashlight", function() A.vrFlashlight = true end)
 for _, cev in ipairs({
     "player_rapidfire_inserted_capsule_in_chamber", "player_rapidfire_inserted_capsule_in_magazine",
     "player_drop_ammo_in_backpack", "player_health_pen_used", "player_stored_item_in_itemholder",

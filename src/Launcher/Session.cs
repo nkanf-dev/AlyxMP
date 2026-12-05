@@ -19,6 +19,7 @@ namespace AlyxMP
         Spawn,
         Resin,
         CoopAid,
+        CoopBeacon,
     }
 
     sealed class Player
@@ -114,6 +115,7 @@ namespace AlyxMP
             { WorldLimitKind.Spawn, new double[] { 2, 6 } },
             { WorldLimitKind.Resin, new double[] { 2, 6 } },
             { WorldLimitKind.CoopAid, new double[] { 1, 3 } },
+            { WorldLimitKind.CoopBeacon, new double[] { 1, 4 } },
         };
         // how far from where a guest stands what it reports may happen (world message kind -> units)
         static readonly Dictionary<string, double> WorldRange = new Dictionary<string, double>
@@ -711,6 +713,10 @@ namespace AlyxMP
                     else if (wp.StartsWith("rs "))
                     {
                         if (!AllowedWorld(p, WorldLimitKind.Resin)) return;
+                    }
+                    else if (wp.StartsWith("cp rally ") || wp.StartsWith("cp barn ") || wp.StartsWith("pn "))
+                    {
+                        if (!AllowedWorld(p, WorldLimitKind.CoopBeacon)) return;
                     }
                     else if (wp.StartsWith("cp heal ") || wp.StartsWith("cp rev "))
                     {

@@ -40,6 +40,19 @@ namespace AlyxMP
             return "0x" + vk.ToString("X");
         }
 
+        public static string PttShortLabel(int vk)
+        {
+            switch (vk)
+            {
+                case 0x14: return "Caps";
+                case 0xA4: return "Alt";
+                case 0x20: return "Spc";
+                case 0x05: return "M4";
+                case 0x06: return "M5";
+                default: return PttKeyLabel(vk);
+            }
+        }
+
         public VoiceSettingsForm(Settings settings)
         {
             this.settings = settings;

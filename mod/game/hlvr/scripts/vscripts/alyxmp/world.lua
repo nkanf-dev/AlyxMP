@@ -827,7 +827,7 @@ local IO_INPUTS = {
 for _, c in ipairs(CONSTRAINTS) do IO_INPUTS[c] = { OnBreak = "Break" } end
 local TRIGGERS = { trigger_once = true, trigger_multiple = true, trigger_look = true }
 -- how close the local player must be for an interaction to count as theirs
-local IO_RANGE = { info_hlvr_toner_path = 900 }
+local IO_RANGE = { info_hlvr_toner_path = 900, item_hlvr_weapon_tripmine = 2000, prop_door_rotating_physics = 900 }
 local IO_RANGE_DEFAULT = 220
 local IO_ECHO = 1.5           -- our hooks fire (asynchronously) after a replay; ignore them this long
 local IO_DUPLICATE = 3        -- an output that fired here this recently isn't replayed again
@@ -941,9 +941,10 @@ local function hookSome()
     W.hookCursor = W.hookCursor % #list + 1
     local class = list[W.hookCursor]
     for _, e in ipairs(Entities:FindAllByClassname(class)) do
-        if not W.hooked[e] and e:Attribute_GetIntValue("amp_io", 0) == 0 then
+        local need = (class == "func_physical_button" or class == "prop_door_rotating_physics" or class == "item_hlvr_weapon_tripmine") and 2 or 1
+        if not W.hooked[e] and e:Attribute_GetIntValue("amp_io", 0) < need then
             W.hooked[e] = true
-            e:Attribute_SetIntValue("amp_io", 1)
+            e:Attribute_SetIntValue("amp_io", need)
             for _, o in ipairs(IO_HOOKS[class]) do e:RedirectOutput(o, ioCallback(o), e) end
         end
     end
@@ -962,9 +963,10 @@ local function hookAll()
     for class, outputs in pairs(IO_HOOKS) do
         for _, e in ipairs(Entities:FindAllByClassname(class)) do
             -- the flag is saved with the game along with the connections, so loads don't stack hooks
-            if not W.hooked[e] and e:Attribute_GetIntValue("amp_io", 0) == 0 then
+            local need = (class == "func_physical_button" or class == "prop_door_rotating_physics" or class == "item_hlvr_weapon_tripmine") and 2 or 1
+            if not W.hooked[e] and e:Attribute_GetIntValue("amp_io", 0) < need then
                 W.hooked[e] = true
-                e:Attribute_SetIntValue("amp_io", 1)
+                e:Attribute_SetIntValue("amp_io", need)
                 for _, o in ipairs(outputs) do e:RedirectOutput(o, ioCallback(o), e) end
             end
         end
@@ -1159,6 +1161,11 @@ local function onOutput(ref, output)
     W.ioQuiet[id] = now + IO_ECHO
     local p = Entities:GetLocalPlayer()
     local input = IO_INPUTS[class] and IO_INPUTS[class][output]
+    if class == "func_physical_button" then
+        W.ioQuiet[ref .. " OnPressed"] = now + IO_ECHO
+        W.ioQuiet[ref .. " OnIn"] = now + IO_ECHO
+        W.ioQuiet[ref .. " OnOut"] = now + IO_ECHO
+    end
     if input then
         DoEntFireByInstanceHandle(e, input, "", 0, p, p)
     else
@@ -1889,7 +1896,7 @@ local function notifyEliteKill(from, e)
         elseif mdl:find("combine_captain", 1, true) then label = "Combine Captain" end
     end
     if not label then return end
-    local who = (from == myId() and A.cfg.me) and A.cfg.me or (A.SenderName and A.SenderName(from)) or ("Player " .. tostring(from))
+    local who = (from == myId() and A.cfg.me) and (string.gsub(A.cfg.me, "_", " ")) or (A.SenderName and A.SenderName(from)) or ("Player " .. tostring(from))
     if A.Feed then A.Feed(who .. " took down " .. label .. "!", true) end
 end
 

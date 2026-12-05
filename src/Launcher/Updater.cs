@@ -30,7 +30,7 @@ namespace AlyxMP
     /// </summary>
     static class Updater
     {
-        const string ReleasesApi = "https://api.github.com/repos/nkanf-dev/AlyxMP/releases?per_page=30";
+        const string ReleasesApi = "https://api.github.com/repos/nkanf-dev/AlyxMP/releases?per_page=100";
         const string SetupAsset = "AlyxMP-Setup.exe";
         // setups only ever come from this repository's own release downloads
         const string DownloadPrefix = "https://github.com/nkanf-dev/AlyxMP/releases/download/";
@@ -102,36 +102,41 @@ namespace AlyxMP
 
         public static async Task<string> Download(Release r, Action<int> percent)
         {
-            var path = Path.Combine(Path.GetTempPath(), "AlyxMP-Setup-" + r.Tag + ".exe");
+            var safeTag = System.Text.RegularExpressions.Regex.Replace(r.Tag ?? "update", @"[^A-Za-z0-9._\-]", "_");
+            var path = Path.Combine(Path.GetTempPath(), "AlyxMP-Setup-" + safeTag + ".exe");
             var part = path + ".part";
-            using (var wc = Client())
+            try
             {
-                wc.DownloadProgressChanged += (s, e) => percent?.Invoke(e.ProgressPercentage);
-                await wc.DownloadFileTaskAsync(new Uri(r.SetupUrl), part);
-            }
-            if (r.SetupSize > 0 && new FileInfo(part).Length != r.SetupSize)
-                throw new InvalidOperationException("the download was incomplete");
-            if (r.SetupSha256 != null)
-            {
-                string got;
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                using (var fs = File.OpenRead(part))
-                    got = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
-                if (got != r.SetupSha256)
+                using (var wc = Client())
                 {
-                    File.Delete(part);
-                    throw new InvalidOperationException("the download doesn't match GitHub's checksum");
+                    wc.DownloadProgressChanged += (s, e) => percent?.Invoke(e.ProgressPercentage);
+                    await wc.DownloadFileTaskAsync(new Uri(r.SetupUrl), part);
                 }
+                if (r.SetupSize > 0 && new FileInfo(part).Length != r.SetupSize)
+                    throw new InvalidOperationException("the download was incomplete");
+                if (r.SetupSha256 != null)
+                {
+                    string got;
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                    using (var fs = File.OpenRead(part))
+                        got = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+                    if (got != r.SetupSha256)
+                        throw new InvalidOperationException("the download doesn't match GitHub's checksum");
+                }
+                File.Copy(part, path, true);
+                return path;
             }
-            File.Copy(part, path, true);
-            File.Delete(part);
-            return path;
+            finally
+            {
+                try { if (File.Exists(part)) File.Delete(part); } catch (Exception) { }
+            }
         }
 
         /// <summary>Starts setup in update mode. The launcher has to close right after.</summary>
         public static void StartSetup(string setup, string hla)
         {
-            Process.Start(new ProcessStartInfo(setup, $"--update --dir \"{hla}\"") { UseShellExecute = true });
+            var cleanDir = (hla ?? "").TrimEnd('\\', '/');
+            Process.Start(new ProcessStartInfo(setup, $"--update --dir \"{cleanDir}\"") { UseShellExecute = true });
         }
 
         /// <summary>Release notes as plain lines: (text, isHeading).</summary>
@@ -143,7 +148,7 @@ namespace AlyxMP
                 // the download instructions are for the GitHub page
                 if (line.StartsWith("Download ", StringComparison.OrdinalIgnoreCase) && line.Contains(SetupAsset)) continue;
                 if (line.StartsWith("#")) yield return new KeyValuePair<string, bool>(line.TrimStart('#').Trim(), true);
-                else if (line.StartsWith("- ") || line.StartsWith("* ")) yield return new KeyValuePair<string, bool>("•  " + line.Substring(2), false);
+                else if (line.StartsWith("- ") || line.StartsWith("* ")) yield return new KeyValuePair<string, bool>("-  " + line.Substring(2), false);
                 else if (line.Length > 0) yield return new KeyValuePair<string, bool>(line, false);
             }
         }

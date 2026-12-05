@@ -26,7 +26,7 @@ namespace AlyxMP
         bool installed;
         readonly bool update;
 
-        public InstallerForm(string presetDir, bool? presetNoVR, bool autoInstall = false, bool shortcut = true, bool update = false)
+        public InstallerForm(string presetDir, bool? presetNoVR, bool autoInstall = false, bool shortcut = true, bool update = false, bool autoUninstall = false, bool presetRemoveNoVR = false)
         {
             this.update = update;
             Text = "Alyx Multiplayer Setup";
@@ -56,6 +56,7 @@ namespace AlyxMP
             var options = Theme.Section("Options", new Rectangle(20, 198, 600, 100));
             novrCheck.Location = new Point(14, 28);
             novrNote.Location = new Point(32, 50);
+            novrNote.MaximumSize = new Size(Theme.Px(548), 0);
             shortcutCheck.Location = new Point(14, 72);
             options.Controls.AddRange(new Control[] { novrCheck, novrNote, shortcutCheck });
             Controls.Add(options);
@@ -76,7 +77,8 @@ namespace AlyxMP
             if (presetNoVR.HasValue) novrCheck.Checked = presetNoVR.Value;
             shortcutCheck.Checked = shortcut;
             // after "restart as administrator" setup carries on by itself
-            if (autoInstall) Shown += (s, e) => OnInstallClicked();
+            if (autoUninstall) Shown += (s, e) => RunUninstall(presetRemoveNoVR);
+            else if (autoInstall) Shown += (s, e) => OnInstallClicked();
         }
 
         string Dir => dirBox.Text.Trim().Trim('"');
@@ -96,7 +98,7 @@ namespace AlyxMP
                 }
                 else
                 {
-                    novrNote.Text = "Downloads about 140 MB from github.com/HLANoVR/HLA-NoVR (GPL-3.0, by the NoVR team). Alyx MP modifies it slightly.";
+                    novrNote.Text = "Downloads ~140 MB from HLANoVR/HLA-NoVR (GPL-3.0). Alyx MP adjusts it slightly.";
                     if (!busy && !installed) novrCheck.Checked = true;
                 }
             }
@@ -119,7 +121,7 @@ namespace AlyxMP
             }
         }
 
-        bool EnsureWritable(string dir)
+        bool EnsureWritable(string dir, string adminArgs)
         {
             if (InstallerCore.CanWrite(GamePaths.Hlvr(dir))) return true;
             var answer = MessageBox.Show(this,
@@ -129,8 +131,9 @@ namespace AlyxMP
             {
                 try
                 {
+                    var cleanDir = dir.TrimEnd('\\', '/');
                     Process.Start(new ProcessStartInfo(Application.ExecutablePath,
-                        $"--dir \"{dir}\" {(novrCheck.Checked ? "--novr" : "--no-novr")} {(shortcutCheck.Checked ? "" : "--no-shortcut")} --auto{(update ? " --update" : "")}") { Verb = "runas", UseShellExecute = true });
+                        $"--dir \"{cleanDir}\" {adminArgs}") { Verb = "runas", UseShellExecute = true });
                     Close();
                 }
                 catch (Exception) { }
@@ -148,7 +151,8 @@ namespace AlyxMP
                 return;
             }
             var dir = Dir;
-            if (!GamePaths.IsValidHla(dir) || !EnsureWritable(dir)) return;
+            var args = $"{(novrCheck.Checked ? "--novr" : "--no-novr")} {(shortcutCheck.Checked ? "" : "--no-shortcut")} --auto{(update ? " --update" : "")}";
+            if (!GamePaths.IsValidHla(dir) || !EnsureWritable(dir, args)) return;
             var opts = new InstallOptions { GameDir = dir, InstallNoVR = novrCheck.Checked, DesktopShortcut = shortcutCheck.Checked };
             Run(core => core.Install(opts, cancel.Token), ok =>
             {
@@ -169,7 +173,15 @@ namespace AlyxMP
                 return;
             bool removeNoVR = ModFiles.NoVRInstalled(dir) &&
                 MessageBox.Show(this, "Also remove HLA NoVR?", "Uninstall", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
-            if (!EnsureWritable(dir)) return;
+            RunUninstall(removeNoVR);
+        }
+
+        void RunUninstall(bool removeNoVR)
+        {
+            var dir = Dir;
+            if (!GamePaths.IsValidHla(dir)) return;
+            var args = "--uninstall" + (removeNoVR ? " --remove-novr" : "");
+            if (!EnsureWritable(dir, args)) return;
             Run(core => core.Uninstall(dir, removeNoVR), ok => { installed = false; installButton.Text = "INSTALL"; });
         }
 

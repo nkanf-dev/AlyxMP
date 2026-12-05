@@ -228,7 +228,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.9.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.10.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -814,16 +814,25 @@ namespace AlyxMP.Verify
                 Assert(!ReadBool(sharedLua, "AMP.Coop.IsDowned()"), "Using Health Pen above 15 HP must self-revive cleanly");
                 Assert(ReadBool(sharedLua, "AMP.feed and #AMP.feed > 0 and AMP.feed[#AMP.feed].text:find('Self-revived', 1, true) ~= nil"), "Self-revive toast must fire even when Tick ran at 0.05s first");
 
-                // VR hlvr_flashlight_attachment detection + off-hand aimed light_spot
+                // VR hlvr_flashlight_attachment ownership + dark-zone detection (must NOT false-positive in bright a2_pistol without pickup, MUST fire on dark map + owned)
                 sharedLua.DoString(@"
+                    _CORPSE = _MOCK.SpawnEntity('prop_ragdoll', { targetname = 'dead_wrk', origin = '200 0 0' })
+                    _CORPSE_FL = _MOCK.SpawnEntity('item_hlvr_prop_flashlight', { targetname = 'c_fl', origin = '200 0 0' })
+                    _CORPSE_FL:SetParent(_CORPSE, '')
                     _FL_GL = _MOCK.SpawnEntity('prop_grabbity_gloves', { targetname = 'gg0', origin = '0 0 0' })
+                    _FL_GL:SetParent(_MOCK.hmd, '')
                     _FL_AT = _MOCK.SpawnEntity('hlvr_flashlight_attachment', { targetname = 'fl0', origin = '0 0 0' })
                     _FL_AT:SetParent(_FL_GL, '')
+                    _MOCK.StepTime(0.6)
+                ");
+                Assert(ReadNumber(sharedLua, "AMP.lastSent.flags & 8") == 0, "Corpse flashlight or lit-map unactivated attachment must NOT set bit 8");
+                sharedLua.DoString(@"
+                    _MOCK.FireGameEvent('player_attached_flashlight', {})
                     _MOCK.RunCommand('amp_p 4 Torch'); _MOCK.RunCommand('amp_s 4 a2_pistol 1.0 100 0 0 0 0 64 9 1')
                     _MOCK.RunCommand('amp_h ~ 4 a2_pistol 1.0 95 25 46 25 45 0 105 -15 48 0 0 0 3 0 0')
-                    _MOCK.StepTime(0.3)
+                    _MOCK.StepTime(0.6)
                 ");
-                Assert(ReadNumber(sharedLua, "AMP.lastSent.flags & 8") == 8, "hlvr_flashlight_attachment must set flashlight flag bit 8 in VR");
+                Assert(ReadNumber(sharedLua, "AMP.lastSent.flags & 8") == 8, "Owned attached flashlight must set flashlight flag bit 8 in VR");
                 Assert(ReadBool(sharedLua, "AMP.puppets[4].light and math.abs(AMP.puppets[4].light:GetAngles().y - 45) < 5"), "VR puppet flashlight must follow off-hand glove angle (yaw=45)");
 
                 // L4D2 bleedout -> 20s clutch respawn beside living teammate (without autosave reload hitch)
@@ -870,6 +879,28 @@ namespace AlyxMP.Verify
                     _MOCK.StepTime(0.25)
                 ");
                 Assert(ReadBool(sharedLua, "(function() for _, s in ipairs(_MOCK.sounds) do if s.snd == 'Pistol.ClipInsert' then return true end end return false end)()"), "Remote pistol reload must trigger Pistol.ClipInsert soundevent");
+
+                // [C-1] Late cp rev during S.dead clutch hold must unfreeze speedMod and clear amp_down_nodmg!
+                ResetLuaEnv(sharedLua, true, "a2_pistol");
+                sharedLua.DoString("_MOCK.StepTime(0.6)");
+                sharedLua.DoString(@"
+                    _MOCK.RunCommand('amp_cfg mp 1'); _MOCK.RunCommand('amp_cfg role client'); _MOCK.RunCommand('amp_cfg id 2')
+                    _MOCK.RunCommand('amp_p 5 Clutch'); _MOCK.RunCommand('amp_s 5 a2_pistol 1.0 400 200 0 0 0 64 1 1')
+                    _MOCK.player:SetHealth(12); _MOCK.FireGameEvent('player_hurt', { health = 12 })
+                    for _ = 1, 63 do _MOCK.StepTime(0.5) end -- now in S.dead hold (ModifySpeed=0.0)
+                    _MOCK.RunCommand('amp_w ~ 5 cp rev 2 35'); _MOCK.StepTime(0.05)
+                ");
+                Assert(ReadNumber(sharedLua, "_MOCK.player._speedMod or 1") == 1.0, "Late cp rev during clutch hold must restore player_speedmod to 1.0");
+                Assert(ReadStr(sharedLua, "_MOCK.player._damageFilter") == "", "Late cp rev during clutch hold must clear amp_down_nodmg");
+
+                // [I-1] func_physical_button OnPressed replay must silence OnIn/OnOut echo!
+                sharedLua.DoString(@"
+                    _BTN2 = _MOCK.SpawnEntity('func_physical_button', { targetname = 'btn_echo', origin = '10 0 40' })
+                    _MOCK.player:SetOrigin(Vector(0, 0, 0)); AMP.World.Start(); _MOCK.ClearLogs()
+                    _MOCK.RunCommand('amp_w ~ 1 io ' .. AMP.World.RefOf(_BTN2) .. ' OnPressed'); _MOCK.StepTime(0.05)
+                    _BTN2:FireOutput('OnIn', _MOCK.player, _BTN2, '', 0); _MOCK.StepTime(0.05)
+                ");
+                Assert(!ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.Contains("btn_echo") && l.EndsWith(" OnIn")), "OnPressed replay must silence OnIn echo");
             });
 
             Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>

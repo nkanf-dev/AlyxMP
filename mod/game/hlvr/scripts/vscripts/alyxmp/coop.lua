@@ -68,8 +68,9 @@ local function pulseFade(p)
     if f then DoEntFireByInstanceHandle(f, "Fade", "", 0, p, p); DoEntFireByInstanceHandle(f, "Kill", "", 1.1, nil, nil) end
 end
 local function exitDowned(p)
-    if not S.downed then return end
-    S.downed, S.downUntil = false, 0
+    local hadState = S.downed or S.dead or (S.filter ~= nil) or (S.speedMod ~= nil) or (S.respawnAt ~= nil)
+    S.downed, S.downUntil, S.respawnAt = false, 0, nil
+    if not hadState then return end
     if p and IsValidEntity(p) then
         DoEntFireByInstanceHandle(p, "SetDamageFilter", "", 0, nil, nil)
         if S.speedMod and IsValidEntity(S.speedMod) then
@@ -94,7 +95,12 @@ local function emitHp(hp, now)
 end
 local function evalHealth(p, hp, now)
     emitHp(hp, now)
-    if not active() or not cfgOn("cooprevive") or S.wipeAck or S.wipeSent then if S.downed then exitDowned(p) end; return end
+    if type(S.wipeAck) == "number" and now - S.wipeAck > 12.0 then S.wipeAck = false end
+    if type(S.wipeSent) == "number" and now - S.wipeSent > 12.0 then S.wipeSent = false end
+    if not active() or not cfgOn("cooprevive") or S.wipeAck or S.wipeSent then
+        if S.downed or S.dead then S.dead = false; exitDowned(p) end
+        return
+    end
     if hp <= 0 then enterDead(p); return end
     if S.dead then return end
     local buddha = Convars and Convars.GetBool and Convars:GetBool("buddha")
@@ -352,16 +358,20 @@ function M.OnPlayerHurt(p, hp)
     if p and IsValidEntity(p) then evalHealth(p, hp ~= nil and hp or p:GetHealth(), Time()) end
 end
 function M.OnHealthPenUsed()
-    local wasDown = S.downed == true
+    local wasDownOrHold = (S.downed == true) or (S.dead == true)
     local function chk()
         local p = Entities and Entities:GetLocalPlayer()
         if not (p and IsValidEntity(p)) then return nil end
         local hp = p:GetHealth()
-        evalHealth(p, hp, Time())
-        if wasDown and not S.downed and hp > 15 then
+        if wasDownOrHold and hp > 15 then
+            S.dead = false
+            exitDowned(p)
+            evalHealth(p, hp, Time())
             note("Self-revived with Health Pen!")
             pcall(StartSoundEvent, "HealthPen.Success01", p)
+            return nil
         end
+        evalHealth(p, hp, Time())
         return nil
     end
     if S.A and S.A.core and S.A.core.SetThink then S.A.core:SetThink(chk, "amp_selfrev", 0.1) else chk() end
@@ -510,7 +520,12 @@ function M.Tick(now, p)
         elseif liveMate and S.respawnAt and now >= (S.nextDeadMsg or 0) then
             S.nextDeadMsg = now + 5.0
             pulseFade(p)
-            note(string.format("Respawning in %ds...", math.max(1, math.ceil(S.respawnAt - now))))
+            note(string.format("Respawning near %s in %ds...", liveMate.name, math.max(1, math.ceil(S.respawnAt - now))))
+        elseif not liveMate and not (S.A and S.A.cfg and S.A.cfg.role == "host") then
+            -- Last surviving teammate left or changed map: cleanly exit frozen hold instead of softlocking
+            exitDowned(p)
+            S.dead = false
+            enterDead(p)
         end
     elseif active() and cfgOn("cooprevive") and not S.dead and p:GetHealth() > 0 then tickAssist(now, p, ((S.A and S.A.map) or GetMapName())) end
     for id, b in pairs(S.barns) do
@@ -558,7 +573,8 @@ function M.Receive(from, kind, rest)
             local tid, val = tonumber(args[2]), tonumber(args[3]) or CFG.HEAL_AMT
             if tid == myId() and p and IsValidEntity(p) and (sub == "rev" or (not S.dead and p:GetHealth() > 0)) then
                 local cur = p:GetHealth(); local newHp = sub == "rev" and math.max(16, math.min(100, val)) or math.min(100, cur + val)
-                if p.SetHealth then p:SetHealth(newHp) end; DoEntFireByInstanceHandle(p, "SetHealth", tostring(newHp), 0, nil, nil); if sub == "rev" then exitDowned(p); S.dead = false end
+                if p.SetHealth then p:SetHealth(newHp) end; DoEntFireByInstanceHandle(p, "SetHealth", tostring(newHp), 0, nil, nil)
+                if sub == "rev" then S.dead = false; exitDowned(p) end
                 pcall(StartSoundEvent, "HealthPen.Success01", p)
                 note(sub == "rev" and ("Revived by " .. who(from) .. " (" .. newHp .. " HP)") or (who(from) .. " healed you (+" .. math.max(0, newHp - cur) .. " HP)"))
                 emitHp(newHp, Time())
@@ -585,12 +601,9 @@ function M.Receive(from, kind, rest)
             note(who(from) .. " placed a Squad Rally beacon!")
             pcall(StartSoundEventFromPosition, "PanoUI.SelectPositive", pos)
         elseif sub == "wipe" and not S.wipeAck then
-            S.wipeAck = true
-            S.downed = true; exitDowned(p)
-            S.dead, S.respawnAt = false, nil
-            if S.speedMod and IsValidEntity(S.speedMod) and p and IsValidEntity(p) then
-                DoEntFireByInstanceHandle(S.speedMod, "ModifySpeed", "1.0", 0, p, p)
-            end
+            S.wipeAck = Time()
+            S.dead = false
+            exitDowned(p)
             note("TEAM WIPE! Reloading checkpoint...")
         end
         return true

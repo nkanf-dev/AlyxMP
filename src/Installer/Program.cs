@@ -15,7 +15,7 @@ namespace AlyxMP
             Theme.Init();
             string dir = null;
             bool? novr = null;
-            bool auto = false, shortcut = true, update = false;
+            bool auto = false, shortcut = true, update = false, uninstall = false, removeNoVR = false;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--dir" && i + 1 < args.Length) dir = args[++i];
@@ -24,6 +24,8 @@ namespace AlyxMP
                 else if (args[i] == "--auto") auto = true;
                 else if (args[i] == "--no-shortcut") shortcut = false;
                 else if (args[i] == "--update") update = true;
+                else if (args[i] == "--uninstall") uninstall = true;
+                else if (args[i] == "--remove-novr") removeNoVR = true;
             }
             if (update)
             {
@@ -34,7 +36,7 @@ namespace AlyxMP
                 shortcut = false;
                 for (int i = 0; i < 60 && Process.GetProcessesByName("AlyxMP").Length > 0; i++) Thread.Sleep(250);
             }
-            Application.Run(new InstallerForm(dir, novr, auto, shortcut, update));
+            Application.Run(new InstallerForm(dir, novr, auto, shortcut, update, uninstall, removeNoVR));
         }
     }
 }
