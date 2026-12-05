@@ -61,60 +61,17 @@ local CONSUMABLE_PREFIXES = { "item_hlvr_clip", "item_hlvr_crafting_currency", "
 local QUEST_CLASSES = { item_hlvr_prop_battery = true, item_hlvr_health_station_vial = true, prop_reviver_heart = true }
 local QUEST_MODELS = { ["models/props/misc/keycard_001.vmdl"] = true, ["models/props/distillery/bottle_vodka.vmdl"] = true }
 
-local SCAN_RADIUS = 1400
-local SEND_RATE = 1 / 15      -- moving objects
-local MARKER_RATE = 1 / 30    -- markers, so strokes come out the same on the other side
-local REST_TIME = 0.6         -- this long without moving = at rest
-local START_DIST = 6          -- an object has to leave its resting spot by this many units...
-local START_TURN = 0.35       -- ...or turn this far (axis chord, ~20 degrees) to count as moved; things that
-                              -- only jiggle in place (nails in boards, clips in holders) never do
-local DOOR_TURN = 0.05        -- doors don't jiggle; a slowly swinging door would take seconds to reach 20
-local STILL_DIST = 1.5        -- while moving, it's at rest once it stays this close to one spot...
-local STILL_TURN = 0.1        -- ...and one orientation (~6 degrees) for REST_TIME
-local HELD_RESEND = 0.5       -- something we hold still is re-sent this often so the others keep it in our hands
-local PROP_INTERP = 0.12      -- remote objects are shown this far behind their newest update
-local PROP_TIMEOUT = 2.5      -- give an object back to physics if its mover goes quiet
-local SETTLE_TIME = 1.5       -- after an object comes to rest here, ignore its settling wobble
-local ITEM_RADIUS = 220
-local CLAIM_RANGE = 200       -- a guest only takes over objects that start moving this close to them; anything
-                              -- further off was moved by an enemy or an explosion, and the host streams that
-local NPC_POS_STEP = 24       -- host sends an enemy's position when it moved this far...
-local NPC_YAW_STEP = 25       -- ...or turned this much
-local NPC_TELEPORT = 240      -- clients snap enemies that are further off than this
-local NPC_STEER = 56          -- and walk them to the host's spot when they're further off than this
-local NPC_STEER_EVERY = 0.6   -- (re-issued at most this often, or when the spot moved on)
-local NPC_HIT_MEMORY = 2.5    -- an enemy that just hit an avatar is after that player
-local NPC_TARGET_RESEND = 3
-local NPC_MATCH = 400         -- an enemy we can't find by its ref: the nearest one of its kind this close
-local REF_TOLERANCE = 64      -- how far apart two games' first sightings of the same entity may be
-local NPC_TOLERANCE = 200     -- enemies are often first seen a moment after they spawn and start moving
-local STAMP_SCAN = 1.0        -- look for new entities to stamp this often
-local WALK_PER_TICK = 20      -- the background pass over every entity: this many per frame (stamps them,
-                              -- and keeps the lists of physics objects and enemies the checks go through)
-local NEAR_RADIUS = 450       -- physics objects this close to us are checked for movement every PROP_CHECK...
-local FAR_CHECKS = 32         -- ...and this many of the level's others, round robin
-local PROP_CHECK = 0.05
-local HOOK_ROUND = 5          -- output hooks: every class once this often, one class at a time
-local NPC_REBIND = 280        -- a matched enemy this far from where the host's copy is, while another of its kind
-local NPC_REBIND_NEAR = 120   -- is this close to that spot: the two were swapped - swap them back
-local AUDIT_EVERY = 4         -- host: list the living enemies (and some resting objects) this often
-local AUDIT_PROPS = 8         -- resting objects per audit
-local GHOST_AUDITS = 2        -- an enemy of ours left over in this many audits in a row (and around for a while)
-local GHOST_AGE = 10          -- is a ghost: the host doesn't have it (or one of its kind to pair it with)
-local GHOSTS_PER_AUDIT = 4    -- (removed at most this many at a time)
-local BEHIND_ENEMIES = 3      -- the host has this many enemies we can't find or pair, the same ones audit
-local BEHIND_AUDITS = 3       -- after audit: our world fell behind; reload the host's
-local RESYNC_GAP = 30         -- (asking the launcher at most this often; it decides - at most every few minutes, never right after a load)
-local JOURNAL_WAIT = 15       -- catch-up entries whose entity isn't there yet (spawned a moment after the level
-                              -- starts) wait this long for it, in order
-local SPAWN_TOLERANCE = 4     -- a spawned enemy's stamp is its spawner's spot: exactly the same everywhere
-local NPC_STAMP_SCAN = 0.2    -- new enemies get stamped quickly, before they've walked far from their spawn
-local AI_RATE = 1 / 15        -- wheels / levers / sliding doors being worked
-local AI_INTERP = 0.12
-local AI_IDLE = 0.35          -- unchanged this long: send the final value
-local AI_DRIVE = 20           -- after we use one, its movement is ours to stream for this long
-local USE_DELAY = 0.25        -- replayed uses wait this long, so uses they trigger themselves come first
-local USE_SEEN = 1.5          -- a use that happened here this recently isn't replayed
+local C = {
+    SEND_RATE = 1 / 15, MARKER_RATE = 1 / 30, REST_TIME = 0.6, START_DIST = 6, START_TURN = 0.35, DOOR_TURN = 0.05,
+    STILL_DIST = 1.5, STILL_TURN = 0.1, HELD_RESEND = 0.5, PROP_INTERP = 0.12, PROP_TIMEOUT = 2.5, SETTLE_TIME = 1.5,
+    ITEM_RADIUS = 220, CLAIM_RANGE = 200, NPC_POS_STEP = 24, NPC_YAW_STEP = 25, NPC_TELEPORT = 240, NPC_STEER = 56,
+    NPC_STEER_EVERY = 0.6, NPC_HIT_MEMORY = 2.5, NPC_TARGET_RESEND = 3, NPC_MATCH = 400, REF_TOLERANCE = 64,
+    NPC_TOLERANCE = 200, STAMP_SCAN = 1.0, WALK_PER_TICK = 20, NEAR_RADIUS = 450, FAR_CHECKS = 32, PROP_CHECK = 0.05,
+    HOOK_ROUND = 5, NPC_REBIND = 280, NPC_REBIND_NEAR = 120, AUDIT_EVERY = 4, AUDIT_PROPS = 8, GHOST_AUDITS = 2,
+    GHOST_AGE = 10, GHOSTS_PER_AUDIT = 4, BEHIND_ENEMIES = 3, BEHIND_AUDITS = 3, RESYNC_GAP = 30, JOURNAL_WAIT = 15,
+    SPAWN_TOLERANCE = 4, NPC_STAMP_SCAN = 0.2, AI_RATE = 1 / 15, AI_INTERP = 0.12, AI_IDLE = 0.35, AI_DRIVE = 20,
+    USE_DELAY = 0.25, USE_SEEN = 1.5,
+}
 
 local function f1(n) return string.format("%.1f", n) end
 local function myId() return tonumber(A.cfg.id or "0") or 0 end
@@ -346,7 +303,7 @@ local function resolve(ref, tolerance)
         local best = list[1]
         if #list > 1 then
             local target = Vector(tonumber(nx), tonumber(ny), tonumber(nz))
-            local bestD = (tolerance or REF_TOLERANCE) * 2
+            local bestD = (tolerance or C.REF_TOLERANCE) * 2
             best = nil
             for _, c in ipairs(list) do
                 local d = (infoOf(c).pos - target):Length()
@@ -363,7 +320,7 @@ local function resolve(ref, tolerance)
     -- a spawner's n-th is exactly that one; anything else is never one of a spawner's
     local n = tonumber(sn) or 0
     local target = Vector(tonumber(x), tonumber(y), tonumber(z))
-    local best, bestD = nil, n > 0 and SPAWN_TOLERANCE or tolerance or REF_TOLERANCE
+    local best, bestD = nil, n > 0 and C.SPAWN_TOLERANCE or tolerance or C.REF_TOLERANCE
     for i = #list, 1, -1 do
         local c = list[i]
         if not IsValidEntity(c) then
@@ -403,7 +360,7 @@ end
 local function propState(e)
     local st = W.props[e]
     if not st then
-        st = { e = e, snaps = {}, still = 0, rate = e:GetClassname() == "prop_dry_erase_marker" and MARKER_RATE or SEND_RATE }
+        st = { e = e, snaps = {}, still = 0, rate = e:GetClassname() == "prop_dry_erase_marker" and C.MARKER_RATE or C.SEND_RATE }
         W.props[e] = st
     end
     return st
@@ -468,12 +425,12 @@ local function checkProp(e, now, p)
     end
     local d, r = poseDiff(cur, anchor)
     if st and st.owner == myId() then
-        if d > STILL_DIST or r > STILL_TURN then
+        if d > C.STILL_DIST or r > C.STILL_TURN then
             W.seen[e] = cur
             st.lastMove = now
         end
-    elseif (d > START_DIST or r > (e:GetClassname() == "prop_door_rotating_physics" and DOOR_TURN or START_TURN))
-        and (isHost() or held(e) or (cur.o - p:GetOrigin()):Length() < CLAIM_RANGE) then
+    elseif (d > C.START_DIST or r > (e:GetClassname() == "prop_door_rotating_physics" and C.DOOR_TURN or C.START_TURN))
+        and (isHost() or held(e) or (cur.o - p:GetOrigin()):Length() < C.CLAIM_RANGE) then
         -- it left its resting spot in our world: we simulate it, the others follow
         st = st or propState(e)
         st.owner = myId()
@@ -497,7 +454,7 @@ local function scanProps(now, p)
                 if spot then table.insert(spots, spot:GetOrigin()) end
             end
         end
-        local r2 = NEAR_RADIUS * NEAR_RADIUS
+        local r2 = C.NEAR_RADIUS * C.NEAR_RADIUS
         local near = {}
         for _, e in ipairs(W.propList) do
             if IsValidEntity(e) then
@@ -521,7 +478,7 @@ local function scanProps(now, p)
     local n = #list
     if n == 0 then return end
     local i = W.propCursor
-    for _ = 1, math.min(FAR_CHECKS, n) do
+    for _ = 1, math.min(C.FAR_CHECKS, n) do
         i = i % n + 1
         checkProp(list[i], now, p)
     end
@@ -537,7 +494,7 @@ local function walk(p)
         -- (the entity we stopped at is gone: start this pass again)
         w.cur, w.props, w.npcs = nil, {}, {}
     end
-    for _ = 1, WALK_PER_TICK do
+    for _ = 1, C.WALK_PER_TICK do
         -- (not "w.cur and Next(w.cur) or First()": at the end of the list Next is nil and that would start over)
         local e
         if w.cur then e = Entities:Next(w.cur) else e = Entities:First() end
@@ -576,9 +533,9 @@ local function sendOwned(now)
         elseif not st.owner and not st.remote and now > (st.quietUntil or 0) + 5 then
             W.props[e] = nil      -- nobody's moving it any more
         elseif st.owner == myId() and not st.remote and now - (st.lastSend or -100) >= st.rate then
-            local still = now - (st.lastMove or 0) > REST_TIME
+            local still = now - (st.lastMove or 0) > C.REST_TIME
             if still and held(e) then
-                if now - st.lastSend >= HELD_RESEND then
+                if now - st.lastSend >= C.HELD_RESEND then
                     sendPose("p", e)
                     st.lastSend = now
                 end
@@ -600,13 +557,13 @@ local function renderRemote(now)
         if st.remote then
             if not IsValidEntity(e) then
                 W.props[e] = nil
-            elseif now - (st.lastRecv or now) > PROP_TIMEOUT then
+            elseif now - (st.lastRecv or now) > C.PROP_TIMEOUT then
                 releaseRemote(st)
             else
                 local snaps = st.snaps
                 local n = #snaps
                 if n > 0 then
-                    local rt = now - PROP_INTERP
+                    local rt = now - C.PROP_INTERP
                     local pos, ang
                     if rt <= snaps[1].t or n == 1 then
                         pos, ang = snaps[1].pos, snaps[1].ang
@@ -650,7 +607,7 @@ local function onPropMsg(from, ref, rest, x, y, z, ax, ay, az)
         e:SetAngles(ax, ay, az)
         still(e)
         st.owner = nil
-        st.quietUntil = Time() + SETTLE_TIME
+        st.quietUntil = Time() + C.SETTLE_TIME
         if isHost() then W.moved[ref] = e end
         return
     end
@@ -729,7 +686,7 @@ local function scanItems(now, p)
             end
         end
     end
-    for _, e in ipairs(Entities:FindAllInSphere(here, ITEM_RADIUS)) do
+    for _, e in ipairs(Entities:FindAllInSphere(here, C.ITEM_RADIUS)) do
         local class = e:GetClassname()
         if class:sub(1, 5) == "item_" and not e:GetMoveParent() and not personalItem(class) and not questItem(e) and not W.items[e] then
             W.items[e] = { ref = refOf(e), pos = e:GetOrigin(), resin = class:sub(1, #RESIN_PREFIX) == RESIN_PREFIX }
@@ -937,7 +894,7 @@ local function hookSome()
     local list = W.hookClasses
     local now = Time()
     if now < (W.nextHookClass or 0) then return end
-    W.nextHookClass = now + HOOK_ROUND / #list
+    W.nextHookClass = now + C.HOOK_ROUND / #list
     W.hookCursor = W.hookCursor % #list + 1
     local class = list[W.hookCursor]
     for _, e in ipairs(Entities:FindAllByClassname(class)) do
@@ -1022,7 +979,7 @@ end
 local function animTouched(e, holding)
     local st = animState(e)
     if st.remote then return end   -- someone else is working it
-    st.driveUntil = Time() + (holding and 3600 or AI_DRIVE)
+    st.driveUntil = Time() + (holding and 3600 or C.AI_DRIVE)
 end
 
 function AMP_AnimGrab(self)
@@ -1049,8 +1006,8 @@ local function sendAnims(now)
         elseif not st.remote and now < (st.driveUntil or 0) then
             local v = e:GetCycle()
             if not st.lastV or math.abs(v - st.lastV) > 0.0005 then st.lastV, st.lastChange = v, now end
-            local moving = now - (st.lastChange or -100) < AI_IDLE
-            if (not st.sent or math.abs(v - st.sent) > 0.0005) and (not moving or now - (st.sentAt or -100) >= AI_RATE) then
+            local moving = now - (st.lastChange or -100) < C.AI_IDLE
+            if (not st.sent or math.abs(v - st.sent) > 0.0005) and (not moving or now - (st.sentAt or -100) >= C.AI_RATE) then
                 st.sent, st.sentAt = v, now
                 local pos = animPosition(e, v)
                 send("ai", refOf(e), string.format("%.4f", v), pos and string.format("%.4f", pos) or "-")
@@ -1084,7 +1041,7 @@ local function renderAnims(now)
             if not IsValidEntity(e) then
                 W.anims[e] = nil
             elseif n > 0 then
-                local rt = now - AI_INTERP
+                local rt = now - C.AI_INTERP
                 local v, pos
                 if rt <= snaps[1].t or n == 1 then
                     v, pos = snaps[1].v, snaps[1].pos
@@ -1216,11 +1173,11 @@ local function runUses(now)
         local u = W.useQueue[i]
         if now >= u.due then
             table.remove(W.useQueue, i)
-            if u.journal or now - (W.useSeen[u.ref] or -100) >= USE_SEEN then
+            if u.journal or now - (W.useSeen[u.ref] or -100) >= C.USE_SEEN then
                 local e = resolve(u.ref)
                 if e and not consumable(e:GetClassname()) and e:GetClassname() ~= "prop_animinteractable" then
                     W.useSeen[u.ref] = now
-                    W.useQuiet[u.ref] = now + USE_SEEN
+                    W.useQuiet[u.ref] = now + C.USE_SEEN
                     table.insert(W.replays, { pos = e:GetCenter(), untilT = now + 0.6 })
                     local p = Entities:GetLocalPlayer()
                     if A.isVR and (questItem(e) or personalItem(e:GetClassname())) then
@@ -1401,7 +1358,7 @@ end
 -- Which player the host's enemy is after. What it last hit tells for sure; otherwise, once it's in a
 -- fight, it's the player it faces (soldiers aim at their enemy, zombies and headcrabs face where they go).
 local function npcTarget(e, rec, now)
-    if rec.hitBy and now - (rec.hitAt or -100) < NPC_HIT_MEMORY then return rec.hitBy end
+    if rec.hitBy and now - (rec.hitAt or -100) < C.NPC_HIT_MEMORY then return rec.hitBy end
     if not rec.combat then return -1 end
     local fwd = e:GetForwardVector()
     local fl = math.max(math.sqrt(fwd.x * fwd.x + fwd.y * fwd.y), 0.001)
@@ -1438,7 +1395,7 @@ local function hostSendNpcs(now)
             if not STATIC_NPCS[e:GetClassname()] then
                 local o = e:GetOrigin()
                 local yaw = e:GetAngles().y
-                if not rec.pos or (o - rec.pos):Length() > NPC_POS_STEP or math.abs(angDiff(yaw, rec.yaw or yaw)) > NPC_YAW_STEP
+                if not rec.pos or (o - rec.pos):Length() > C.NPC_POS_STEP or math.abs(angDiff(yaw, rec.yaw or yaw)) > C.NPC_YAW_STEP
                     or (now - (rec.posAt or 0) > 2 and (o - rec.pos):Length() > 4) then
                     send("np", ref, f1(o.x), f1(o.y), f1(o.z), f1(yaw))
                     rec.pos, rec.yaw, rec.posAt = o, yaw, now
@@ -1447,7 +1404,7 @@ local function hostSendNpcs(now)
             if HOSTILE_SET[e:GetClassname()] then
                 local t = npcTarget(e, rec, now)
                 -- repeated now and then while it's after someone (a client may have just met it)
-                if t ~= rec.target or (t ~= -1 and now - (rec.targetAt or -100) > NPC_TARGET_RESEND) then
+                if t ~= rec.target or (t ~= -1 and now - (rec.targetAt or -100) > C.NPC_TARGET_RESEND) then
                     send("ne", ref, t)
                     rec.target, rec.targetAt = t, now
                 end
@@ -1476,7 +1433,7 @@ end
 -- stamped a little apart in each game, so failing that take the nearest one of the same kind (hash)
 -- around where the sender says it is that isn't already matched to something else.
 local function npcByRef(ref, near)
-    local e = resolve(ref, NPC_TOLERANCE)
+    local e = resolve(ref, C.NPC_TOLERANCE)
     if e and isNpc(e) then
         local claim = W.npcClaim[e]
         if claim and claim ~= ref and refOf(e) == ref then
@@ -1493,7 +1450,7 @@ local function npcByRef(ref, near)
     local hs = ref:match("^(%x+)[#@]")
     local h = hs and tonumber(hs, 16)
     if not h then return nil end
-    local best, bestD = nil, NPC_MATCH
+    local best, bestD = nil, C.NPC_MATCH
     for _, c in ipairs(W.byHash[h] or {}) do
         if IsValidEntity(c) and isNpc(c) and c:IsAlive() and (W.npcClaim[c] == nil or W.npcClaim[c] == ref) then
             local d = (c:GetOrigin() - near):Length()
@@ -1521,15 +1478,15 @@ end
 -- The host's enemy `ref` is at `pos`, but the one we matched to it is far from there while another of
 -- its kind is right there: two that spawned together got swapped. Swap them back.
 local function rebind(ref, e, pos)
-    if (e:GetOrigin() - pos):Length() < NPC_REBIND then return e end
+    if (e:GetOrigin() - pos):Length() < C.NPC_REBIND then return e end
     local h = infoOf(e).h
-    local best, bestD = nil, NPC_REBIND_NEAR
+    local best, bestD = nil, C.NPC_REBIND_NEAR
     for _, c in ipairs(W.byHash[h] or {}) do
         if c ~= e and IsValidEntity(c) and isNpc(c) and c:IsAlive() then
             local d = (c:GetOrigin() - pos):Length()
             -- (one that's matched to another enemy only if that one is far from it too)
             local theirs = W.npcClaim[c]
-            local free = not theirs or (W.hostPos[theirs] and (c:GetOrigin() - W.hostPos[theirs]):Length() > NPC_REBIND)
+            local free = not theirs or (W.hostPos[theirs] and (c:GetOrigin() - W.hostPos[theirs]):Length() > C.NPC_REBIND)
             if d < bestD and free then best, bestD = c, d end
         end
     end
@@ -1552,14 +1509,14 @@ local function onNpcPos(ref, pos, yaw)
     -- breaking through a wall, a scripted walk), and being moved would break them out of it
     if not rec.target or rec.target == -1 then return end
     local d = (e:GetOrigin() - pos):Length()
-    if d > NPC_TELEPORT then
+    if d > C.NPC_TELEPORT then
         e:SetAbsOrigin(pos)
         if yaw then e:SetAngles(0, yaw, 0) end
         rec.steerTo = nil
-    elseif d > NPC_STEER then
+    elseif d > C.NPC_STEER then
         -- walk it there (it keeps fighting on the way); don't nag it with the same goal every update
         local now = Time()
-        if not rec.steerTo or (rec.steerTo - pos):Length() > 40 or now - (rec.steerAt or -100) > NPC_STEER_EVERY then
+        if not rec.steerTo or (rec.steerTo - pos):Length() > 40 or now - (rec.steerAt or -100) > C.NPC_STEER_EVERY then
             rec.steerTo, rec.steerAt = pos, now
             pcall(function() e:NpcForceGoPosition(pos, true, 24) end)
         end
@@ -1626,7 +1583,7 @@ end
 
 local function needResync(why)
     local now = Time()
-    if isHost() or now - W.lastResync < RESYNC_GAP then return end
+    if isHost() or now - W.lastResync < C.RESYNC_GAP then return end
     W.lastResync = now
     A.Emit("resync", why)
 end
@@ -1671,7 +1628,7 @@ local function hostSendAudit()
         if IsValidEntity(e) then table.insert(refs, ref) else W.moved[ref] = nil end
     end
     table.sort(refs)
-    for _ = 1, math.min(AUDIT_PROPS, #refs) do
+    for _ = 1, math.min(C.AUDIT_PROPS, #refs) do
         W.auditPropCursor = W.auditPropCursor % #refs + 1
         local ref = refs[W.auditPropCursor]
         local e = W.moved[ref]
@@ -1715,20 +1672,20 @@ local function onAudit(entries)
     for _, en in ipairs(entries) do
         en.h = kindOf(en.ref)
         W.hostPos[en.ref] = en.pos
-        local e = resolve(en.ref, NPC_TOLERANCE)
+        local e = resolve(en.ref, C.NPC_TOLERANCE)
         if e and IsValidEntity(e) and e:IsAlive() and isNpc(e) and not taken[e] then take(en, e) end
     end
     -- 2. the nearest unpaired one of its kind around the host's spot; a pair far apart while one of the
     --    kind is right at the host's spot: swapped, so take that one instead
     for _, en in ipairs(entries) do
         if en.h then
-            local far = en.e and (en.e:GetOrigin() - en.pos):Length() > NPC_REBIND
+            local far = en.e and (en.e:GetOrigin() - en.pos):Length() > C.NPC_REBIND
             if not en.e or far then
-                local best, bestD = nil, en.e and NPC_REBIND_NEAR or NPC_MATCH
+                local best, bestD = nil, en.e and C.NPC_REBIND_NEAR or C.NPC_MATCH
                 for _, c in ipairs(mine[en.h] or {}) do
                     local d = (c:GetOrigin() - en.pos):Length()
                     local other = taken[c]
-                    local free = not other or (other ~= en and (c:GetOrigin() - other.pos):Length() > NPC_REBIND)
+                    local free = not other or (other ~= en and (c:GetOrigin() - other.pos):Length() > C.NPC_REBIND)
                     if d < bestD and free then best, bestD = c, d end
                 end
                 if best then
@@ -1763,7 +1720,7 @@ local function onAudit(entries)
                 if best then
                     take(en, best)
                     unpaired[en.ref] = nil
-                    if bestD > NPC_TELEPORT and not STATIC_NPCS[best:GetClassname()] then best:SetAbsOrigin(en.pos) end
+                    if bestD > C.NPC_TELEPORT and not STATIC_NPCS[best:GetClassname()] then best:SetAbsOrigin(en.pos) end
                 end
             end
         end
@@ -1793,7 +1750,7 @@ local function onAudit(entries)
                 local rec = npcRec(e)
                 rec.leftSince = rec.leftSince or now
                 misses[e] = (misses[e] or 0) + 1
-                if misses[e] >= GHOST_AUDITS and now - rec.leftSince > GHOST_AGE and removed < GHOSTS_PER_AUDIT then
+                if misses[e] >= C.GHOST_AUDITS and now - rec.leftSince > C.GHOST_AGE and removed < C.GHOSTS_PER_AUDIT then
                     misses[e] = nil
                     removed = removed + 1
                     killGhost(e)
@@ -1804,9 +1761,9 @@ local function onAudit(entries)
     -- 5. the host's that we keep having nothing for (the same ones, audit after audit): we're behind
     local behind = 0
     for _, count in pairs(unpaired) do
-        if count >= BEHIND_AUDITS then behind = behind + 1 end
+        if count >= C.BEHIND_AUDITS then behind = behind + 1 end
     end
-    if behind >= BEHIND_ENEMIES then
+    if behind >= C.BEHIND_ENEMIES then
         au.unpaired = {}
         needResync("enemies")
     end
@@ -1951,7 +1908,7 @@ function W.Start()
     end
     W.propList = props
     W.passes = 0
-    W.nextStamp = Time() + STAMP_SCAN
+    W.nextStamp = Time() + C.STAMP_SCAN
     W.nextHook = Time() + 5
     W.lastResin = localResin(Entities:GetLocalPlayer())
 end
@@ -1961,7 +1918,7 @@ end
 local function replayWaiting(now)
     while #W.journalWait > 0 do
         local j = W.journalWait[1]
-        if j.args[1] and not resolve(j.args[1], NPC_TOLERANCE) and now < j.giveUp then return end
+        if j.args[1] and not resolve(j.args[1], C.NPC_TOLERANCE) and now < j.giveUp then return end
         table.remove(W.journalWait, 1)
         W.journal = true
         local ok, err = pcall(W.Receive, j.from, j.kind, j.args)
@@ -1978,15 +1935,15 @@ function W.Tick(now, p)
         replayWaiting(now)
     end
     if now >= W.nextStamp then
-        W.nextStamp = now + STAMP_SCAN
+        W.nextStamp = now + C.STAMP_SCAN
         ensureRelationships()
     end
     if now >= W.nextNpcStamp then
-        W.nextNpcStamp = now + NPC_STAMP_SCAN
+        W.nextNpcStamp = now + C.NPC_STAMP_SCAN
         stampNewNpcs()
     end
     if now >= W.nextScan then
-        W.nextScan = now + PROP_CHECK
+        W.nextScan = now + C.PROP_CHECK
         scanProps(now, p)
     end
     sendOwned(now)
@@ -2009,7 +1966,7 @@ function W.Tick(now, p)
             hostSendNpcs(now)
         end
         if now >= W.nextAudit then
-            W.nextAudit = now + AUDIT_EVERY
+            W.nextAudit = now + C.AUDIT_EVERY
             hostSendAudit()
         end
     elseif now >= W.nextNpcCheck then
@@ -2029,8 +1986,8 @@ function W.Receive(from, kind, a)
         for i = 2, #a do rest[i - 1] = a[i] end
         -- what the others did before we loaded. Its entity may not exist yet (some are spawned a moment
         -- after the level starts): then it waits, and so does everything after it, to keep the order
-        if #W.journalWait > 0 or (rest[1] and not resolve(rest[1], NPC_TOLERANCE)) then
-            table.insert(W.journalWait, { from = from, kind = a[1], args = rest, giveUp = Time() + JOURNAL_WAIT })
+        if #W.journalWait > 0 or (rest[1] and not resolve(rest[1], C.NPC_TOLERANCE)) then
+            table.insert(W.journalWait, { from = from, kind = a[1], args = rest, giveUp = Time() + C.JOURNAL_WAIT })
             return
         end
         W.journal = true
@@ -2132,10 +2089,10 @@ function W.Receive(from, kind, a)
     elseif kind == "us" then
         if W.journal then
             -- one after another, the way they happened
-            W.lastJournalUse = math.max(Time() + USE_DELAY, W.lastJournalUse + 0.35)
+            W.lastJournalUse = math.max(Time() + C.USE_DELAY, W.lastJournalUse + 0.35)
             table.insert(W.useQueue, { ref = ref, due = W.lastJournalUse, journal = true })
         else
-            table.insert(W.useQueue, { ref = ref, due = Time() + USE_DELAY })
+            table.insert(W.useQueue, { ref = ref, due = Time() + C.USE_DELAY })
         end
     elseif kind == "nh" then
         if n(2) and not isHost() then onNpcHealth(ref, n(2)) end
@@ -2380,7 +2337,7 @@ function W.OnVRPickup(info)
         if active() and (personalItem(cls) or questItem(ent)) then
             local ref = refOf(ent)
             local now = Time()
-            if now >= (W.useQuiet[ref] or 0) and now - (W.useSeen[ref] or -100) >= USE_SEEN then
+            if now >= (W.useQuiet[ref] or 0) and now - (W.useSeen[ref] or -100) >= C.USE_SEEN then
                 W.useSeen[ref] = now
                 send("us", ref)
             end

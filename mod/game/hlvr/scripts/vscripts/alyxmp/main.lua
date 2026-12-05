@@ -15,7 +15,7 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.11.0"
+A.VERSION = "1.12.0"
 A.PROTO = 6
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
@@ -131,7 +131,6 @@ local ZONE_ARM = 64         -- a zone counts once you've been this far from it s
 local ZONE_SHOW = 90         -- a zone's outline and label fade in from about 2 m away...
 local ZONE_FULL = 30         -- ...and are fully there this close
 local MASK_PLAYERSOLID = 33636363
-local ATTACH_FOLLOW = PATTACH_POINT_FOLLOW or 5
 
 local IS_VR = not GlobalSys:CommandLineCheck("-novr")
 local PROP_NAME = "amp_pp"  -- every prop the mod spawns; saves restore them, so they get cleaned up on load

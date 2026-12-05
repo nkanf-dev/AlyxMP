@@ -10,9 +10,9 @@
 Play Half-Life: Alyx with your friends. One of you hosts, the others join, and you play through the story
 together. Works with a VR headset, or with mouse and keyboard thanks to [HLA NoVR](https://github.com/HLANoVR/HLA-NoVR).
 
-**[Download the latest version (v1.11.0)](https://github.com/nkanf-dev/AlyxMP/releases/latest)** (Windows, free)
+**[Download the latest version (v1.12.0)](https://github.com/nkanf-dev/AlyxMP/releases/latest)** (Windows, free)
 
-## VR-First & Co-op Additions (`v1.11.0`, `Proto 6`)
+## VR-First & Co-op Additions (`v1.12.0`, `Proto 6`)
 
 - **Native Two-Bone Arm IK & Head LookAt (`alyxmp_avatar.vanmgrph_c` + `avatar.vmdl_c`):** Rebuilt Source 2 animgraph and skeleton IK chains (`ik_left_arm`, `ik_right_arm`) drive Alyx's full arms directly to synced VR hand poses (`v_ik_l`, `v_ik_r`) while `v_look` rotates her head smoothly (`0.0 deg` tracking error), automatically hiding redundant floating gloves at full body opacity while keeping headset + gloves mode (`vrbody = 0`) and NoVR animations intact, and aiming remote VR flashlights (`hlvr_flashlight_attachment`) directly along the off-hand glove.
 - **In-VR World-Space Panel (`vrpanel.lua` + `alyxmp_panel.vxml_c`):** Open a 3-page Panorama VR panel directly inside the headset (`ACTIONS 1/3`, `SETTINGS 2/3`, `CO-OP 3/3`) (via Game Menu, wrist double-look / wrist-gaze+trigger, or `/panel`) with VR hand laser pointer, gaze dwell, and haptics—trigger `Resync World`, `Save Co-op`, `Unstuck`, `TP to Host`, `Voice Mute`, `Leave`, and toggle all overlays/co-op switches without taking off the HMD.

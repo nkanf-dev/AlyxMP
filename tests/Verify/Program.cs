@@ -228,7 +228,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.11.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.12.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -929,6 +929,8 @@ namespace AlyxMP.Verify
                     var fn = Path.GetFileName(f);
                     Assert(!System.Text.RegularExpressions.Regex.IsMatch(txt, @"(^|\s)goto\s+\w+|::\w+::|\btable\.unpack\b"),
                         $"{fn} uses Lua 5.2+ syntax (goto/label/table.unpack)");
+                    int topLocals = txt.Replace("\r", "").Split('\n').Count(ln => ln.StartsWith("local ", StringComparison.Ordinal));
+                    Assert(topLocals < 175, $"{fn} has {topLocals} top-level locals (Lua 5.1 limit 200, budget < 175)");
                 }
                 foreach (var dir in new[] { Path.Combine(repoRoot, "src"), luaDir })
                 {

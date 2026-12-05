@@ -73,18 +73,15 @@ namespace AlyxMP
             if (fg == IntPtr.Zero) return false;
             GetWindowThreadProcessId(fg, out var pid);
             if (pid == 0) return false;
-            if (pid != gamePid)
+            try
             {
-                try
+                using (var p = Process.GetProcessById((int)pid))
                 {
-                    using (var p = Process.GetProcessById((int)pid))
-                    {
-                        if (!string.Equals(p.ProcessName, "hlvr", StringComparison.OrdinalIgnoreCase)) return false;
-                    }
+                    if (!string.Equals(p.ProcessName, "hlvr", StringComparison.OrdinalIgnoreCase)) return false;
                 }
-                catch (Exception) { return false; }
-                gamePid = pid;
             }
+            catch (Exception) { return false; }
+            gamePid = pid;
             GameWindow = fg;
             return true;
         }
@@ -96,7 +93,7 @@ namespace AlyxMP
                 UnregisterHotKey(Handle, hotkeyId);
                 registered = false;
                 var rect = Screen.PrimaryScreen.Bounds;
-                if (GetClientRect(GameWindow, out var rc))
+                if (GetClientRect(GameWindow, out var rc) && rc.Right > rc.Left && rc.Bottom > rc.Top)
                 {
                     var tl = new POINT { X = rc.Left, Y = rc.Top };
                     ClientToScreen(GameWindow, ref tl);
