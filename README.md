@@ -10,12 +10,13 @@
 Play Half-Life: Alyx with your friends. One of you hosts, the others join, and you play through the story
 together. Works with a VR headset, or with mouse and keyboard thanks to [HLA NoVR](https://github.com/HLANoVR/HLA-NoVR).
 
-## Fork Goals (In Progress)
+## VR-First Fork Additions (Implemented in Source, Pending Full Two-Headset Playtest)
 
-- **VR 6DoF Hand & Head Sync:** Track left/right VR gloves (`GetVRHand`) and full HMD pitch/yaw/roll so VR players see each other wave, gesture, aim, and hold weapons naturally.
-- **Native VR Physics Grab & Gravity Gloves:** Track `item_pickup` / `item_released` / `grabbity_glove_pull` events so carried objects do not drop after 0.6s or get stolen by remote audits.
-- **VR Combat & Campaign Parity:** Enable VR weapon tracers, physical reload animations, laser-sight sync, shared resin drops, and full hostile AI tracking for Jeff (`npc_zombie_blind`) and `npc_strider`.
-- **Launcher & Session Reliability:** Expose overlay/VR display switches in the desktop launcher UI, resolve slow-client 75s level-load hold deadlocks, clear client save subdirectories on leave, and reset host replay journals on same-map reload.
+- **VR 6DoF Hand & Head Sync (`Proto 5`):** Streams left/right VR glove poses (`GetVRHand` + `hlvr_prop_renderable_glove`) at 20 Hz over batched `amp_h` commands, preserves full HMD pitch/yaw/roll (`SetGraphLookTarget`), attaches weapons directly to active VR hands, and lets players toggle translucent Alyx body + gloves vs. headset + gloves (`vrbody`).
+- **Held Tools, Throwables & Weapon Upgrades:** Renders remote multitool (`alyx_tool`), frag/Xen grenades, health pen, flashlight, VR SMG (`vr_ipistol`), secondary off-hand items (`offItem`), and bought pistol/shotgun/SMG upgrade attachments (`upFlags`).
+- **Native VR Physics Grab, Gravity Gloves & Combat:** Tracks `item_pickup`, `item_released`, and `grabbity_glove_pull`/`catch` so VR-held items stay owned instead of dropping after 0.6s; renders live `env_beam` gravity-glove pull tethers (`gg`) and active pistol/shotgun/SMG laser sights; enables VR bullet tracers (`TraceLine` along gun hand) and VR reload animations.
+- **World-Space Co-op Pin (`pn`):** Marks enemies, items, doors, or terrain for 10 seconds with a through-wall Panorama tag, vertical `env_beam`, and spatial chime. In VR, hold off-hand Trigger/Grip and press off-hand `X/A` while empty-handed (with haptic pulse confirmation); in NoVR, press **Middle Mouse (`MOUSE3`)**.
+- **Campaign & Session Reliability:** Adds Jeff (`npc_zombie_blind`) and `npc_strider` to hostile AI tracking, two-stage enemy death ragdoll sync (`npc_ragdoll_created` -> `rg`), shared resin pickups (`rs` via `hlvr_addresources`), a 90s adjacent scripted cutscene grace window (Chapter 1 & ending), immediate release for slow clients after 75s holds, `save_clear_subdirectory` on leave, journal reset on host reload, and launcher checkboxes for overlays/VR options.
 
 *(Upstream stable releases live at [`Requiem-Software/AlyxMP/releases`](https://github.com/Requiem-Software/AlyxMP/releases).)*
 
@@ -80,7 +81,14 @@ Get-FileHash AlyxMP-Setup.exe
 
 ## Build it yourself
 
-Install the .NET SDK, run `build.ps1`, and the installer lands in `dist/`.
+Install the .NET 8 SDK, then build and run the offline contract & Lua 5.4 VScript verification suite:
+
+```powershell
+.\build.ps1
+.\tests\run.ps1
+```
+
+The installer lands in `dist\AlyxMP-Setup.exe`.
 
 ---
 
