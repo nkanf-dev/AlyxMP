@@ -67,7 +67,7 @@ namespace AlyxMP
         public event Action CoopWipe;                 // host detected all teammates downed/dead
         public event Action CoopDead;                 // local player bled out / died cleanly under co-op revive
 
-        static readonly string[] MenuActions = { "save", "syncall", "resync", "stophost", "leave", "unstuck", "tphost", "voicemute" };
+        static readonly string[] MenuActions = { "save", "syncall", "resync", "stophost", "leave", "unstuck", "tphost", "voicemute", "rally", "gather", "toss_pistol", "toss_shotgun", "toss_smg", "toss_health", "toss_grenade" };
 
         readonly string hla;
         readonly VConClient vcon;

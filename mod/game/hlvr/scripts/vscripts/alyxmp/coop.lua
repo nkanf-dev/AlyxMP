@@ -291,6 +291,12 @@ function M.Reset()
 end
 function M.IsDowned() return S.downed == true end
 function M.IsRemoteDown(id) return S.remote[id] ~= nil and S.remote[id].state == "down" end
+function M.GetRemoteStatus(id)
+    local st = S.remote[id]
+    if not st then return nil, 100, 0 end
+    local left = (st.state == "down" and st.downAt) and math.max(0, math.ceil(CFG.BLEED - (Time() - st.downAt))) or 0
+    return st.state, st.hp or 100, left
+end
 function M.OnPlayerHurt(p, hp)
     if type(p) == "number" and hp == nil then hp = p; p = nil end
     p = p or (Entities and Entities:GetLocalPlayer())

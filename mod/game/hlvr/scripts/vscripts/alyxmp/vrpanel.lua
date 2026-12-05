@@ -118,18 +118,28 @@ M.ROWS = {
     -- Panel controls (13..14)
     { id = "anchor",     kind = "panel",  label = "Anchor",                                                    dwell = 1.15 },
     { id = "close",      kind = "panel",  label = "Close",                                                     dwell = 1.15 },
-    -- Co-op toggles & page switches (15..18)
+    -- Co-op toggles & page switches (15..27)
     { id = "cooprevive", kind = "toggle", label = "Co-op Revive",       key = "cooprevive", defaultOn = true,  dwell = 1.15 },
     { id = "shareammo",  kind = "toggle", label = "Ammo Toss",          key = "shareammo",  defaultOn = true,  dwell = 1.15 },
     { id = "settings",   kind = "page",   label = "Settings >>",        page = 2,                              dwell = 1.00 },
     { id = "back",       kind = "page",   label = "<< Back to Actions", page = 1,                              dwell = 1.00 },
+    { id = "coop",       kind = "page",   label = "Co-op & Toss >>",    page = 3,                              dwell = 1.00 },
+    { id = "rally",      kind = "act",    label = "Rally Flare",        act = "rally",      close = true,  dwell = 1.15 },
+    { id = "gather",     kind = "act",    label = "Gather All",         act = "gather",     close = true,  dwell = 1.60 },
+    { id = "tpistol",    kind = "act",    label = "Toss Pistol Clip",   act = "toss_pistol", close = false, dwell = 1.15 },
+    { id = "tshotgun",   kind = "act",    label = "Toss Shotgun",       act = "toss_shotgun", close = false, dwell = 1.15 },
+    { id = "tsmg",       kind = "act",    label = "Toss SMG Cell",      act = "toss_smg",   close = false, dwell = 1.15 },
+    { id = "thealth",    kind = "act",    label = "Toss Health Pen",    act = "toss_health", close = false, dwell = 1.15 },
+    { id = "tgrenade",   kind = "act",    label = "Toss Grenade",       act = "toss_grenade", close = false, dwell = 1.15 },
+    { id = "back_coop",  kind = "page",   label = "<< Actions",         page = 1,                              dwell = 1.00 },
 }
 
--- Two compact pages so m_messageText stays strictly <= 420 UTF-8 bytes (well under Source 2's 511-byte char[512] cap).
+-- Three compact pages so m_messageText stays strictly <= 420 UTF-8 bytes (well under Source 2's 511-byte char[512] cap).
 -- Each page has exactly 12 lines: Line 1 Header, Line 2 Section, Lines 3..11 Interactive rows (9), Line 12 Footer.
 M.PAGES = {
-    [1] = { title = "ACTIONS 1/2",  rows = { 1, 2, 3, 4, 12, 5, 17, 13, 14 } },
-    [2] = { title = "SETTINGS 2/2", rows = { 18, 6, 7, 8, 9, 10, 11, 15, 16 } },
+    [1] = { title = "ACTIONS 1/3",  rows = { 1, 2, 3, 19, 12, 5, 17, 13, 14 } },
+    [2] = { title = "SETTINGS 2/3", rows = { 18, 6, 7, 8, 9, 10, 11, 15, 16 } },
+    [3] = { title = "CO-OP 3/3",    rows = { 27, 20, 4, 21, 22, 23, 24, 25, 26 } },
 }
 
 -- Runtime state kept in a single table (well under Lua 5.1's 200-local limit)
@@ -785,7 +795,8 @@ function M.GetPage()
 end
 
 function M.SetPage(pageNum)
-    local p = (tonumber(pageNum) == 2) and 2 or 1
+    local n = tonumber(pageNum) or 1
+    local p = (n >= 1 and n <= #M.PAGES) and math.floor(n) or 1
     S.page = p
     local now = nowTime()
     local page = M.PAGES[p]
@@ -847,7 +858,7 @@ function M.Open(opts)
 
     local now = nowTime()
     if S.open and validEnt(S.panel) and validEnt(S.anchor) then
-        if opts.page == 1 or opts.page == 2 then M.SetPage(opts.page) end
+        if opts.page and M.PAGES[opts.page] then M.SetPage(opts.page) end
         return true
     end
 
@@ -868,7 +879,8 @@ function M.Open(opts)
     end
 
     S.open = true
-    S.page = (opts.page == 2) and 2 or 1
+    local reqP = tonumber(opts.page) or 1
+    S.page = M.PAGES[reqP] and reqP or 1
     S.hover = (M.PAGES[S.page] or M.PAGES[1]).rows[1]
     S.pointerMode = "gaze"
     S.pointerHandId = nil
@@ -1474,6 +1486,8 @@ local function handleConsoleCmd(arg1, arg2)
         if not S.open then M.Open({ force = true, page = tonumber(arg2) }) else M.SetPage(tonumber(arg2)) end
     elseif cmd == "settings" then
         if not S.open then M.Open({ force = true, page = 2 }) else M.SetPage(2) end
+    elseif cmd == "coop" then
+        if not S.open then M.Open({ force = true, page = 3 }) else M.SetPage(3) end
     elseif cmd == "actions" then
         if not S.open then M.Open({ force = true, page = 1 }) else M.SetPage(1) end
     else

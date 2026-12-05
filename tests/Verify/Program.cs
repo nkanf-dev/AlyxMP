@@ -225,7 +225,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.2.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.3.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -601,6 +601,11 @@ namespace AlyxMP.Verify
                 Assert(ReadStr(sharedLua, "AMP.VRPanel.GetStatus().lastMsg").Length <= 420, "VRPanel Page 1 message must stay <= 420 bytes");
                 sharedLua.DoString("AMP.VRPanel.SetPage(2); _MOCK.StepTime(0.05)");
                 Assert(ReadStr(sharedLua, "AMP.VRPanel.GetStatus().lastMsg").Length <= 420, "VRPanel Page 2 message must stay <= 420 bytes");
+                sharedLua.DoString("AMP.VRPanel.SetPage(3); _MOCK.StepTime(0.05)");
+                Assert(ReadStr(sharedLua, "AMP.VRPanel.GetStatus().lastMsg").Length <= 420, "VRPanel Page 3 message must stay <= 420 bytes");
+                sharedLua.DoString("_MOCK.ClearLogs(); assert(AMP.VRPanel.Click(20))");
+                Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('act ')").Any(l => l == "[AMP]act rally"), "Page 3 Rally Flare should emit [AMP]act rally");
+                sharedLua.DoString("_MOCK.RunCommand('amp_vrpanel open'); assert(AMP.VRPanel.IsOpen())");
                 sharedLua.DoString("_MOCK.RunCommand('amp_unload')");
                 Assert(!ReadBool(sharedLua, "AMP.VRPanel.IsOpen()"), "VRPanel must close on amp_unload");
             });
@@ -753,6 +758,12 @@ namespace AlyxMP.Verify
                 Assert(ReadStringList(sharedLua, "_MOCK.FindAmp('w ')").Any(l => l.StartsWith("[AMP]w cp rally ")), "amp_rally must emit cp rally");
                 sharedLua.DoString("_MOCK.RunCommand('amp_w ~ 2 cp rally 300 400 50'); _MOCK.StepTime(0.1)");
                 Assert(ReadBool(sharedLua, "AMP.feed and #AMP.feed > 0 and AMP.feed[#AMP.feed].text:find('Rally', 1, true) ~= nil"), "Remote cp rally should post feed notification");
+
+                // Low HP & Bleedout countdown nametag badges
+                sharedLua.DoString("_MOCK.RunCommand('amp_w ~ 2 cp hp 42'); _MOCK.StepTime(0.1)");
+                Assert(ReadStr(sharedLua, "AMP.puppets[2].tag._message").Contains("[42%]"), "Nametag must show [42%] when teammate HP < 75");
+                sharedLua.DoString("_MOCK.RunCommand('amp_w ~ 2 cp down 150 0 0'); _MOCK.StepTime(0.1)");
+                Assert(ReadStr(sharedLua, "AMP.puppets[2].tag._message").Contains("[DOWN "), "Nametag must show [DOWN Xs] countdown when teammate downed");
             });
 
             Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>

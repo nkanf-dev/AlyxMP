@@ -172,6 +172,13 @@ namespace AlyxMP
                     case "resync": session.Resync(); break;
                     case "unstuck": game.Send("amp_unstuck"); break;
                     case "tphost": session.SendChat("/tp host"); break;
+                    case "rally": game.Send("amp_rally"); break;
+                    case "gather": session.SendChat("/gather"); break;
+                    case "toss_pistol": game.Send("amp_toss pistol"); break;
+                    case "toss_shotgun": game.Send("amp_toss shotgun"); break;
+                    case "toss_smg": game.Send("amp_toss smg"); break;
+                    case "toss_health": game.Send("amp_toss health"); break;
+                    case "toss_grenade": game.Send("amp_toss grenade"); break;
                     case "voicemute": ToggleVoiceMute(); break;
                     case "stophost":
                     case "leave": if (session.Active) LeaveSession(); break;

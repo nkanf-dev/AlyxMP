@@ -15,7 +15,7 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.2.0"
+A.VERSION = "1.3.0"
 A.PROTO = 6
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
@@ -1258,11 +1258,19 @@ end
 -- (around the vertical, the panel is stood up at spawn) and scale.
 local function tagText(pp, dist)
     local label = A.EscHtml(displayName(pp.name))
+    local st, hp, bleedLeft = nil, 100, 0
+    if A.Coop and A.Coop.GetRemoteStatus then st, hp, bleedLeft = A.Coop.GetRemoteStatus(pp.id) end
     local prefix = ""
-    if pp.coopState == "down" or (A.Coop and A.Coop.IsRemoteDown and A.Coop.IsRemoteDown(pp.id)) then
-        prefix = "<font color='#ff5544'>[DOWN]</font> "
+    if st == "down" or pp.coopState == "down" then
+        prefix = bleedLeft > 0
+            and string.format("<font color='#ff5544'>[DOWN %ds]</font> ", bleedLeft)
+            or "<font color='#ff5544'>[DOWN]</font> "
+    elseif st == "dead" then
+        prefix = "<font color='#ff5544'>[DEAD]</font> "
     elseif pp.talking and (not pp.talkUntil or Time() <= pp.talkUntil) then
         prefix = "<font color='#6ee79c'>[MIC]</font> "
+    elseif hp and hp < 75 then
+        prefix = string.format("<font color='#ffaa33'>[%d%%]</font> ", math.floor(hp + 0.5))
     end
     if dist <= 15 then return prefix .. label end
     return string.format("%s%s<br><span class='Dist'>%d m</span>", prefix, label, math.floor(dist + 0.5))
@@ -1324,10 +1332,16 @@ local function drawTag(pp, pos, eyeh, p)
         return
     end
     local label = displayName(pp.name)
-    if A.Coop and A.Coop.IsRemoteDown and A.Coop.IsRemoteDown(pp.id) then
-        label = "[DOWN] " .. label
+    local st, hp, bleedLeft = nil, 100, 0
+    if A.Coop and A.Coop.GetRemoteStatus then st, hp, bleedLeft = A.Coop.GetRemoteStatus(pp.id) end
+    if st == "down" then
+        label = (bleedLeft > 0 and string.format("[DOWN %ds] ", bleedLeft) or "[DOWN] ") .. label
+    elseif st == "dead" then
+        label = "[DEAD] " .. label
     elseif pp.talking and (not pp.talkUntil or Time() <= pp.talkUntil) then
         label = "[MIC] " .. label
+    elseif hp and hp < 75 then
+        label = string.format("[%d%%] %s", math.floor(hp + 0.5), label)
     end
     local head = pos + Vector(0, 0, math.max(eyeh, 30) + 14)
     local dist = (pos - p:GetOrigin()):Length() / 39.37
