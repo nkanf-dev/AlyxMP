@@ -192,7 +192,7 @@ namespace AlyxMP.Verify
                     "Session.cs missing adjacent scripted transition grace window");
 
                 var settingsText = File.ReadAllText(Path.Combine(repoRoot, "src", "Launcher", "Settings.cs"));
-                Assert(settingsText.Contains("\"vrbody\"") && settingsText.Contains("\"vrresin\""),
+                Assert(settingsText.Contains("\"vrbody\"") && settingsText.Contains("\"vralpha\"") && settingsText.Contains("\"vrresin\""),
                     "Settings.cs missing vrbody/vrresin config keys");
             });
 
@@ -292,7 +292,9 @@ namespace AlyxMP.Verify
                     _MOCK.StepTime(0.2)
                 ");
                 Assert(ReadBool(sharedLua, "AMP.puppets[3].lhand ~= nil and AMP.puppets[3].rhand ~= nil"), "Puppet VR gloves not spawned");
-                Assert(ReadNumber(sharedLua, "AMP.puppets[3].alyxAlpha") == 95, "Default vrbody=1 should make Alyx translucent (95)");
+                Assert(ReadNumber(sharedLua, "AMP.puppets[3].alyxAlpha") == 255, "Default vrbody=1 should make Alyx solid (255)");
+                sharedLua.DoString("_MOCK.RunCommand('amp_cfg vralpha 140'); _MOCK.StepTime(0.1)");
+                Assert(ReadNumber(sharedLua, "AMP.puppets[3].alyxAlpha") == 140, "amp_cfg vralpha 140 should set alyxAlpha=140");
                 sharedLua.DoString("_MOCK.RunCommand('amp_cfg vrbody 0'); _MOCK.StepTime(0.1)");
                 Assert(ReadNumber(sharedLua, "AMP.puppets[3].alyxAlpha") == 0, "vrbody=0 should hide Alyx");
                 Assert(ReadBool(sharedLua, "AMP.puppets[3].head ~= nil and IsValidEntity(AMP.puppets[3].head)"), "vrbody=0 should spawn headset");

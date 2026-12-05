@@ -32,7 +32,8 @@ namespace AlyxMP
         readonly CheckBox playerListCheck = Theme.Check("Show player list");
         readonly CheckBox chatFeedCheck = Theme.Check("Show chat feed");
         readonly CheckBox zoneOutlinesCheck = Theme.Check("Show zone outlines");
-        readonly CheckBox vrBodyCheck = Theme.Check("VR: translucent body + gloves");
+        readonly CheckBox vrBodyCheck = Theme.Check("VR: show body + gloves");
+        readonly NumericUpDown vrOpacityInput = new NumericUpDown { Minimum = 0, Maximum = 100, Increment = 5, Value = 100, BackColor = Theme.Field, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Ui };
         readonly CheckBox shareResinCheck = Theme.Check("Share resin pickups");
         readonly Button launchButton = Theme.Button("LAUNCH HALF-LIFE: ALYX", true);
         readonly Button resyncButton = Theme.Button("RESYNC MY WORLD");
@@ -85,7 +86,7 @@ namespace AlyxMP
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
             BuildLayout();
-            Theme.ScaleLayout(this, new Size(900, 720));
+            Theme.ScaleLayout(this, new Size(900, 750));
             foreach (ColumnHeader col in playerList.Columns) col.Width = Theme.Px(col.Width);
             LoadSettings();
 
@@ -253,7 +254,7 @@ namespace AlyxMP
             Controls.Add(join);
 
             // game
-            var gameBox = Theme.Section("Game", new Rectangle(20, 428, 410, 272));
+            var gameBox = Theme.Section("Game", new Rectangle(20, 428, 410, 302));
             novrCheck.Location = new Point(14, 32);
             windowedCheck.Location = new Point(14, 56);
             launchButton.SetBounds(14, 80, 382, 38);
@@ -270,12 +271,19 @@ namespace AlyxMP
             zoneOutlinesCheck.Location = new Point(226, 216);
             vrBodyCheck.Location = new Point(14, 240);
             shareResinCheck.Location = new Point(226, 240);
+            var vrOpacityLabel = Theme.Label("VR body opacity");
+            vrOpacityLabel.Location = new Point(14, 268);
+            vrOpacityInput.SetBounds(126, 265, 62, 22);
+            var vrPctLabel = Theme.Label("%  (100% = solid)", Theme.Ui, Theme.Muted);
+            vrPctLabel.Location = new Point(194, 268);
+            vrOpacityInput.ValueChanged += (s, e) => { if (!loadingSettings) { SaveSettings(); session.ApplyPrefs(); } };
             foreach (var cb in new[] { nameTagsCheck, playerListCheck, chatFeedCheck, zoneOutlinesCheck, vrBodyCheck, shareResinCheck })
-                cb.CheckedChanged += (s, e) => { if (!loadingSettings) { SaveSettings(); session.ApplyPrefs(); } };
+                cb.CheckedChanged += (s, e) => { if (!loadingSettings) { vrOpacityInput.Enabled = vrBodyCheck.Checked; SaveSettings(); session.ApplyPrefs(); } };
             gameBox.Controls.AddRange(new Control[]
             {
                 novrCheck, windowedCheck, launchButton, resyncButton, leaveButton, hint,
                 nameTagsCheck, playerListCheck, chatFeedCheck, zoneOutlinesCheck, vrBodyCheck, shareResinCheck,
+                vrOpacityLabel, vrOpacityInput, vrPctLabel,
             });
             Controls.Add(gameBox);
 
@@ -320,8 +328,8 @@ namespace AlyxMP
             Controls.Add(chat);
 
             // log
-            var log = Theme.Section("Log", new Rectangle(450, 450, 430, 250));
-            logBox.SetBounds(10, 26, 410, 214);
+            var log = Theme.Section("Log", new Rectangle(450, 450, 430, 280));
+            logBox.SetBounds(10, 26, 410, 244);
             log.Controls.Add(logBox);
             Controls.Add(log);
         }
@@ -354,6 +362,8 @@ namespace AlyxMP
             chatFeedCheck.Checked = settings.ChatFeed;
             zoneOutlinesCheck.Checked = settings.ZoneOutlines;
             vrBodyCheck.Checked = settings.VrBody;
+            vrOpacityInput.Value = Math.Max(0, Math.Min(100, settings.VrBodyOpacity));
+            vrOpacityInput.Enabled = settings.VrBody;
             shareResinCheck.Checked = settings.ShareResin;
             loadingSettings = false;
         }
@@ -371,6 +381,7 @@ namespace AlyxMP
             settings.ChatFeed = chatFeedCheck.Checked;
             settings.ZoneOutlines = zoneOutlinesCheck.Checked;
             settings.VrBody = vrBodyCheck.Checked;
+            settings.VrBodyOpacity = (int)vrOpacityInput.Value;
             settings.ShareResin = shareResinCheck.Checked;
             settings.Save();
         }

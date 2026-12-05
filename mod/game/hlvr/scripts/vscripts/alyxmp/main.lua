@@ -1681,7 +1681,8 @@ function VR.updateHands(pp, now, dt, pos, yaw, pitch, eyeh, isVR)
     end
 
     if shown("vrbody") then
-        VR.setAlyxAlpha(pp, 95)
+        local alpha = math.floor(math.max(0, math.min(255, tonumber(A.cfg.vralpha) or 255)))
+        VR.setAlyxAlpha(pp, alpha)
         if pp.head then
             killEnt(pp.head)
             pp.head = nil

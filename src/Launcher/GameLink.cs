@@ -201,7 +201,7 @@ namespace AlyxMP
                     Menu?.Invoke(p[0] == "1");
                     break;
                 case "cfg":
-                    if (p.Length == 2 && (p[1] == "0" || p[1] == "1")) Setting?.Invoke(p[0], p[1]);
+                    if (p.Length == 2 && ((p[1] == "0" || p[1] == "1") || (p[0] == "vralpha" && int.TryParse(p[1], out var va) && va >= 0 && va <= 255))) Setting?.Invoke(p[0], p[1]);
                     break;
                 case "act":
                     if (p.Length == 1 && Array.IndexOf(MenuActions, p[0]) >= 0) MenuAction?.Invoke(p[0]);

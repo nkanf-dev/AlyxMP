@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 
 namespace AlyxMP
@@ -30,7 +31,10 @@ namespace AlyxMP
         public bool ChatFeed = true;
         public bool ZoneOutlines = true;
         public bool VrBody = true;
+        public int VrBodyOpacity = 100;
         public bool ShareResin = true;
+
+        public int VrBodyAlpha => (int)Math.Round(Math.Max(0, Math.Min(100, VrBodyOpacity)) * 255.0 / 100.0);
 
         public static Settings Load()
         {
@@ -63,6 +67,7 @@ namespace AlyxMP
                 if (d.TryGetValue("chatfeed", out v)) s.ChatFeed = v == "1";
                 if (d.TryGetValue("zoneoutlines", out v)) s.ZoneOutlines = v == "1";
                 if (d.TryGetValue("vrbody", out v)) s.VrBody = v == "1";
+                if (d.TryGetValue("vrbodyopacity", out v) && int.TryParse(v, out var op)) s.VrBodyOpacity = Math.Max(0, Math.Min(100, op));
                 if (d.TryGetValue("vrresin", out v)) s.ShareResin = v == "1";
             }
             catch (Exception) { }
@@ -80,6 +85,7 @@ namespace AlyxMP
             yield return new KeyValuePair<string, string>("zones", ZoneOutlines ? "1" : "0");
             yield return new KeyValuePair<string, string>("autoreload", AutoReload ? "1" : "0");
             yield return new KeyValuePair<string, string>("vrbody", VrBody ? "1" : "0");
+            yield return new KeyValuePair<string, string>("vralpha", VrBodyAlpha.ToString(CultureInfo.InvariantCulture));
             yield return new KeyValuePair<string, string>("vrresin", ShareResin ? "1" : "0");
         }
 
@@ -97,6 +103,7 @@ namespace AlyxMP
                 case "zones": ZoneOutlines = on; break;
                 case "autoreload": AutoReload = on; break;
                 case "vrbody": VrBody = on; break;
+                case "vralpha": if (int.TryParse(value, out var a)) VrBodyOpacity = (int)Math.Round(Math.Max(0, Math.Min(255, a)) * 100.0 / 255.0); break;
                 case "vrresin": ShareResin = on; break;
                 default: return false;
             }
@@ -129,6 +136,7 @@ namespace AlyxMP
                     "chatfeed=" + (ChatFeed ? "1" : "0"),
                     "zoneoutlines=" + (ZoneOutlines ? "1" : "0"),
                     "vrbody=" + (VrBody ? "1" : "0"),
+                    "vrbodyopacity=" + Math.Max(0, Math.Min(100, VrBodyOpacity)),
                     "vrresin=" + (ShareResin ? "1" : "0"),
                 });
             }
