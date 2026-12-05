@@ -228,7 +228,7 @@ namespace AlyxMP.Verify
             {
                 ResetLuaEnv(sharedLua, true, "a2_pistol");
                 Assert(ReadNumber(sharedLua, "AMP.PROTO") == 6, "AMP.PROTO != 6 in VR");
-                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.7.0", "Unexpected AMP.VERSION");
+                Assert(ReadStr(sharedLua, "AMP.VERSION") == "1.8.0", "Unexpected AMP.VERSION");
                 sharedLua.DoString("_MOCK.StepTime(0.6)");
                 Assert(ReadBool(sharedLua, "AMP.ready == true"), "VR startup did not reach ready=true");
                 var errsVr = ReadStringList(sharedLua, "_MOCK.FindAmp('err ')");
@@ -755,6 +755,8 @@ namespace AlyxMP.Verify
 
                 sharedLua.DoString("_STR = _MOCK.SpawnEntity('npc_strider', { targetname = 'str1', origin = '200 0 0', health = 10 }); _MOCK.FireGameEvent('entity_killed', { entindex_killed = _STR:GetEntityIndex() })");
                 Assert(ReadBool(sharedLua, "AMP.feed and #AMP.feed > 0 and AMP.feed[#AMP.feed].text:find('Strider', 1, true) ~= nil"), "Strider kill should post squad callout");
+                sharedLua.DoString("_SUP = _MOCK.SpawnEntity('npc_combine_s', { targetname = 'sup1', model = 'models/characters/combine_suppressor/combine_suppressor.vmdl', origin = '210 0 0', health = 10 }); _MOCK.FireGameEvent('entity_killed', { entindex_killed = _SUP:GetEntityIndex() })");
+                Assert(ReadBool(sharedLua, "AMP.feed and #AMP.feed > 0 and AMP.feed[#AMP.feed].text:find('Combine Suppressor', 1, true) ~= nil"), "Combine Suppressor subtype kill should post squad callout");
 
                 // Squad Rally flare emit & remote receive
                 sharedLua.DoString("_MOCK.ClearLogs(); _MOCK.RunCommand('amp_rally'); _MOCK.StepTime(0.1)");
@@ -839,6 +841,15 @@ namespace AlyxMP.Verify
                 ");
                 Assert(ReadNumber(sharedLua, "_MOCK.player:GetHealth()") == 35, "Clutch respawn must restore 35 HP");
                 Assert(ReadNumber(sharedLua, "(_MOCK.player:GetOrigin() - Vector(400, 200, 0)):Length()") < 160, "Clutch respawn must teleport near living teammate");
+
+                // cp wipe must clear dead-hold speedMod & damage filter even when player already bled out
+                sharedLua.DoString(@"
+                    _MOCK.player:SetHealth(12); _MOCK.FireGameEvent('player_hurt', { health = 12 })
+                    for _ = 1, 63 do _MOCK.StepTime(0.5) end
+                    _MOCK.RunCommand('amp_w ~ 1 cp wipe 1'); _MOCK.StepTime(0.05)
+                ");
+                Assert(ReadNumber(sharedLua, "_MOCK.player._speedMod or 1") == 1.0, "cp wipe must restore player_speedmod to 1.0");
+                Assert(ReadStr(sharedLua, "_MOCK.player._damageFilter") == "", "cp wipe must clear amp_down_nodmg");
             });
 
             Check("VoiceEngine 3D spatial distance curve & Opus wire packet round-trip", () =>

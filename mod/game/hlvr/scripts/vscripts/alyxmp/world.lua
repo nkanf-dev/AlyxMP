@@ -1879,8 +1879,15 @@ local BOSS_NAMES = {
 }
 
 local function notifyEliteKill(from, e)
-    local cls = e and IsValidEntity(e) and e:GetClassname()
+    if not (e and IsValidEntity(e)) then return end
+    local cls = e:GetClassname()
     local label = cls and BOSS_NAMES[cls]
+    if not label and cls == "npc_combine_s" and e.GetModelName then
+        local mdl = string.lower(e:GetModelName() or "")
+        if mdl:find("combine_suppressor", 1, true) then label = "Combine Suppressor"
+        elseif mdl:find("combine_soldier_heavy", 1, true) then label = "Combine Charger"
+        elseif mdl:find("combine_captain", 1, true) then label = "Combine Captain" end
+    end
     if not label then return end
     local who = (from == myId() and A.cfg.me) and A.cfg.me or (A.SenderName and A.SenderName(from)) or ("Player " .. tostring(from))
     if A.Feed then A.Feed(who .. " took down " .. label .. "!", true) end

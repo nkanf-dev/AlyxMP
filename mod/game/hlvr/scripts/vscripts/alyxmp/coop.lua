@@ -94,7 +94,7 @@ local function emitHp(hp, now)
 end
 local function evalHealth(p, hp, now)
     emitHp(hp, now)
-    if not active() or not cfgOn("cooprevive") then if S.downed then exitDowned(p) end; return end
+    if not active() or not cfgOn("cooprevive") or S.wipeAck or S.wipeSent then if S.downed then exitDowned(p) end; return end
     if hp <= 0 then enterDead(p); return end
     if S.dead then return end
     local buddha = Convars and Convars.GetBool and Convars:GetBool("buddha")
@@ -283,7 +283,10 @@ local function tickAssist(now, p, m)
     S.revId, S.revT0, S.revStep = nil, nil, 0
 end
 local function checkWipe(now, m)
-    if not (S.A and S.A.cfg and S.A.cfg.role == "host") or S.wipeSent then return end
+    if not (S.A and S.A.cfg and S.A.cfg.role == "host") then return end
+    if S.wipeSent then
+        if type(S.wipeSent) == "number" and now - S.wipeSent > 12.0 then S.wipeSent = false; S.wipeAck = false else return end
+    end
     local peerCount, allPeersDown = 0, true
     for id, pp in pairs(S.A.puppets or {}) do
         if not pp.map or pp.map == m then
@@ -298,7 +301,7 @@ local function checkWipe(now, m)
     if allDown then
         S.wipeT0 = S.wipeT0 or now
         if now - S.wipeT0 >= CFG.WIPE then
-            S.wipeSent = true; emitW("cp", "wipe", 1)
+            S.wipeSent = now; emitW("cp", "wipe", 1)
             if S.A and S.A.Emit then S.A.Emit("coop_wipe") end
             note("TEAM WIPE! Reloading checkpoint...")
         end
@@ -582,7 +585,13 @@ function M.Receive(from, kind, rest)
             note(who(from) .. " placed a Squad Rally beacon!")
             pcall(StartSoundEventFromPosition, "PanoUI.SelectPositive", pos)
         elseif sub == "wipe" and not S.wipeAck then
-            S.wipeAck = true; if p and IsValidEntity(p) then exitDowned(p) end; note("TEAM WIPE! Reloading checkpoint...")
+            S.wipeAck = true
+            S.downed = true; exitDowned(p)
+            S.dead, S.respawnAt = false, nil
+            if S.speedMod and IsValidEntity(S.speedMod) and p and IsValidEntity(p) then
+                DoEntFireByInstanceHandle(S.speedMod, "ModifySpeed", "1.0", 0, p, p)
+            end
+            note("TEAM WIPE! Reloading checkpoint...")
         end
         return true
     end

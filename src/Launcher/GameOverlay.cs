@@ -121,8 +121,23 @@ namespace AlyxMP
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             poll.Stop();
-            if (registered) UnregisterHotKey(Handle, hotkeyId);
+            if (registered) { UnregisterHotKey(Handle, hotkeyId); registered = false; }
             base.OnFormClosing(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                poll.Stop();
+                poll.Dispose();
+                if (registered && IsHandleCreated)
+                {
+                    UnregisterHotKey(Handle, hotkeyId);
+                    registered = false;
+                }
+            }
+            base.Dispose(disposing);
         }
     }
 }
