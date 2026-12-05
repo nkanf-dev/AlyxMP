@@ -10,7 +10,7 @@
 Play Half-Life: Alyx with your friends. One of you hosts, the others join, and you play through the story
 together. Works with a VR headset, or with mouse and keyboard thanks to [HLA NoVR](https://github.com/HLANoVR/HLA-NoVR).
 
-**[Download the latest version (v1.0.0)](https://github.com/nkanf-dev/AlyxMP/releases/latest)** (Windows, free)
+**[Download the latest version (v1.0.1)](https://github.com/nkanf-dev/AlyxMP/releases/latest)** (Windows, free)
 
 ## VR-First Fork Additions (Implemented in Source, Pending Full Two-Headset Playtest)
 

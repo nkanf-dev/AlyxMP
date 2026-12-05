@@ -15,7 +15,7 @@
 
 AMP = AMP or {}
 local A = AMP
-A.VERSION = "1.0.0"
+A.VERSION = "1.0.1"
 A.PROTO = 5
 
 local MODEL_ALYX = "models/characters/alyx/alyx.vmdl"
