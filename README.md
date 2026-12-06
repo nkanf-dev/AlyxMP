@@ -22,6 +22,38 @@ Play **Half-Life: Alyx** online in co-op with friends — with full VR support (
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/ik_avatar.webp" alt="Full Alyx VR body with Two-Bone Arm IK, head LookAt, and live HP nametag" width="100%"><br>
+      <sub><b>VR Body IK &amp; Health Nametags</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/vr_panel.webp" alt="3-page In-VR world-space control panel" width="100%"><br>
+      <sub><b>In-VR Control Panel</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/coop_revive.webp" alt="3D co-op revive progress bar above downed teammate" width="100%"><br>
+      <sub><b>Co-op Revive Progress</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/console.webp" alt="AlyxMP Multiplayer Console with player HP pills, voice meter, filters, and command input" width="100%"><br>
+      <sub><b>Multiplayer Console &amp; Voice Telemetry</b></sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/launcher.webp" alt="AlyxMP v1.1.0 Launcher" width="72%"><br>
+  <sub><b>AlyxMP v1.1.0 Launcher</b></sub>
+</p>
+
+---
+
 ## Install
 
 1. Download and run `AlyxMP-Setup.exe`. If Windows SmartScreen prompts you, click **More info → Run anyway**.
@@ -96,7 +128,8 @@ Install the **.NET 8 SDK**, then run:
 
 ```powershell
 .uild.ps1
-.	estsun.ps1
+.	ests
+un.ps1
 ```
 
 The compiled installer is output to `dist\AlyxMP-Setup.exe`.
