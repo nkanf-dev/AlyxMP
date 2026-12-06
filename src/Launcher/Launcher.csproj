@@ -10,7 +10,7 @@
     <RootNamespace>AlyxMP</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\alyxmp.ico</ApplicationIcon>
-    <Version>1.13.0</Version>
+    <Version>1.1.0</Version>
     <Product>Alyx Multiplayer</Product>
     <Description>Alyx Multiplayer launcher</Description>
     <Copyright>Fan-made mod, not affiliated with Valve</Copyright>
